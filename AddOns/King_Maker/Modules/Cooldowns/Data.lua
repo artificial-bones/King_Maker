@@ -35,6 +35,8 @@ ns.GROUPS = {
     transmute = { label = "Transmute", prof = 4, skill = 225, tool = 9149, shared = true, order = 1, icon = 12360 },
     mooncloth = { label = "Mooncloth", prof = 8, skill = 230, order = 2, where = "at a moonwell", icon = 14342 },
     salt      = { label = "Refined Salt", prof = 3, skill = 250, tool = 15846, needTool = true, order = 3, icon = 15409 },
+    -- a Forever legacy talent, not a recipe: no profession (so no "open ... once" hint and no profession filter)
+    study     = { label = "Dedicated Study", order = 4, icon = 7080, talent = true },
 }
 
 -- [spell] = { group, dur = default length in seconds (replaced by the real one once seen, db.learned) }
@@ -55,7 +57,17 @@ ns.CATALOGUE = {
     -- not a trade skill: an item you use. Carries its own recipe.
     [19566]   = { group = "salt", dur = 3 * DAY, item = 15846,
                   recipe = { item = 15409, prof = 3, skill = 250, reagents = { 8150, 1 }, made = 1 } },
+    -- Dedicated Study (Professions legacy talent, Forever 1.60.1): with both primaries and all three secondaries at
+    -- 300 it gives a few random Elemental Essences; otherwise +1 skill in your lowest. Valued in Money.lua (StudyValue).
+    [1225469] = { group = "study", dur = 23 * HOUR, study = true },
 }
+
+-- Dedicated Study's yield. The prior: 2 to 4 essences, even odds over the four Elemental Essences. What casts really
+-- give (db.study, counted from the bags after each cast) is blended in, so the averages become the player's own.
+-- watch: what a cast is checked for (Undeath and Living too, in case the talent gives those).
+ns.STUDY = { spell = 1225469, min = 2, max = 4,
+    essences = { 7080, 7076, 7082, 7078 },             -- Water, Earth, Air, Fire
+    watch = { 7080, 7076, 7082, 7078, 12808, 12803 } }
 ns.TOOLS = { [9149] = "Philosopher's Stone", [15846] = "Salt Shaker" }
 -- Items whose price says what a cooldown's product is worth further down the line (watched by the Scanner too).
 ns.DOWNSTREAM = { 15407, 8171 }   -- Cured Rugged Hide, Rugged Hide (the salt's main use)

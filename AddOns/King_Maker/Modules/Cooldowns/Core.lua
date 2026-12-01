@@ -101,6 +101,12 @@ function ns.InitDB()
     db.chars = db.chars or {}      -- "First Last-Realm" -> { name, realm, class, faction, level, seen, profs, tools, cds, ... }
     db.learned = db.learned or {}  -- [spell] = { dur = real length, group = "r:<spell>" (discovered), prof, split }
     db.trust = db.trust or {}      -- spell = when the spell API first reported a crafting cooldown
+    -- Dedicated Study's yields, every character together: casts counted, essences got, [item] = essences,
+    -- [n] = casts that gave n, and the last few { time, char, { [item] = n } }
+    db.study = db.study or {}
+    local st = db.study
+    st.casts, st.got = tonumber(st.casts) or 0, tonumber(st.got) or 0
+    st.items, st.counts, st.log = st.items or {}, st.counts or {}, st.log or {}
     db.settings = db.settings or {}
     local s = db.settings
     if s.badge ~= "here" and s.badge ~= "here+alts" and s.badge ~= "any" then s.badge = "here+alts" end
@@ -586,6 +592,7 @@ function ns.OnCast(unit, spell)
     table.insert(c.log, { now, gk, spell })
     while #c.log > LOG_MAX do table.remove(c.log, 1) end
     lastCast = { spell = spell, t = now }
+    if ns.CATALOGUE[spell] and ns.CATALOGUE[spell].study then ns.StudyCast() end
     pushIdle(e, now)
     local dur = ns.Dur(spell)
     e.ready, e.dur, e.spell, e.src, e.at, e.est, e.day = now + dur, dur, spell, "cast", now, true, nil
@@ -595,6 +602,75 @@ function ns.OnCast(unit, spell)
 end
 
 function ns.LastCast() return lastCast end
+
+---------------------------------------------------------------------------
+-- Dedicated Study: what each cast really gives
+---------------------------------------------------------------------------
+
+-- Bags only (the essences land there). nil when the client can't say.
+local function bagCount(id)
+    if C_Item and C_Item.GetItemCount then
+        local n = call(C_Item.GetItemCount, id, false)
+        if type(n) == "number" and not secret(n) then return n end
+    end
+end
+
+local study   -- { before = { [item] = count }, at = GetTime(), cast = true once it finished }
+local STUDY_MAX = 10   -- more than this many essences at once wasn't the talent (mail, a trade)
+
+-- Counts the essences in the bags: at the start of the 25-second cast (the items can arrive before the
+-- "succeeded" event), and again at the end if the start was missed.
+function ns.StudySnapshot()
+    local before = {}
+    for _, id in ipairs(ns.STUDY.watch) do
+        local n = bagCount(id)
+        if n == nil then return nil end
+        before[id] = n
+    end
+    study = { before = before, at = GetTime() }
+    return study
+end
+
+-- The cast finished: look for the new essences now and over the next seconds (the bag update can lag).
+function ns.StudyCast()
+    if not (study and GetTime() - study.at < 60) then ns.StudySnapshot() end
+    if not study then return end
+    study.cast = true
+    ns.StudyCheck()
+    for i, d in ipairs({ 1, 3, 8, 15 }) do
+        C_Timer.After(d, function() KM.Safe(ns.StudyCheck, i == 4) end)
+    end
+end
+
+-- Records the first increase it sees; true when it recorded one.
+function ns.StudyCheck(final)
+    if not (study and study.cast and ns.db) then return false end
+    local items, got = {}, 0
+    for id, b in pairs(study.before) do
+        local n = bagCount(id)
+        if n and n > b then items[id] = n - b; got = got + n - b end
+    end
+    if got == 0 then
+        if final then study = nil end
+        return false
+    end
+    study = nil
+    if got > STUDY_MAX then return false end
+    local st = ns.db.study
+    st.casts, st.got = st.casts + 1, st.got + got
+    st.counts[got] = (st.counts[got] or 0) + 1
+    for id, n in pairs(items) do st.items[id] = (st.items[id] or 0) + n end
+    table.insert(st.log, { ns.Now(), KM.Char(), items })
+    while #st.log > LOG_MAX do table.remove(st.log, 1) end
+    local parts = {}
+    for id, n in pairs(items) do parts[#parts + 1] = n .. " " .. ns.ItemName(id) end
+    table.sort(parts)
+    KM.Print(ns, "Dedicated Study gave " .. table.concat(parts, ", ") .. string.format(" (%d casts counted, %.2f essences on average).", st.casts, st.got / st.casts))
+    ns.Changed(true)
+    return true
+end
+
+function ns.StudyPending() return study end
 
 ---------------------------------------------------------------------------
 -- What's ready, the badge
@@ -713,7 +789,7 @@ function ns.Remind(f)
         local pick = ns.Pick and ns.Pick(f.key, f.gk)
         if pick then
             local v = ns.Value and ns.Value(pick)
-            text = text .. " Best: " .. ns.ItemName(ns.Product(pick)) .. (v and v.profit and (", " .. KM.Money(v.profit) .. " profit") or "") .. "."
+            text = text .. " Best: " .. ns.MakeName(v, pick) .. (v and v.profit and (", " .. KM.Money(v.profit) .. " profit") or "") .. "."
         end
         KM.Print(ns, text)
     end
@@ -951,12 +1027,21 @@ f:SetScript("OnEvent", function(_, event, a1)
 end)
 
 -- Crafts: the player's own casts only (RegisterUnitEvent when the client has it).
+-- UNIT_SPELLCAST_START: only for Dedicated Study, to count the essences before they arrive.
 local castFrame = CreateFrame("Frame")
-if not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid("UNIT_SPELLCAST_SUCCEEDED") then
-    local ok = castFrame.RegisterUnitEvent and pcall(castFrame.RegisterUnitEvent, castFrame, "UNIT_SPELLCAST_SUCCEEDED", "player")
-    if not ok then KM.Register(castFrame, "UNIT_SPELLCAST_SUCCEEDED") end
+for _, event in ipairs({ "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_START" }) do
+    if not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid(event) then
+        local ok = castFrame.RegisterUnitEvent and pcall(castFrame.RegisterUnitEvent, castFrame, event, "player")
+        if not ok then KM.Register(castFrame, event) end
+    end
 end
-castFrame:SetScript("OnEvent", function(_, _, unit, _, spell) KM.Safe(ns.OnCast, unit, spell) end)
+castFrame:SetScript("OnEvent", function(_, event, unit, _, spell)
+    if event == "UNIT_SPELLCAST_START" then
+        if ns.db and unit == "player" and not secret(spell) and spell == ns.STUDY.spell then KM.Safe(ns.StudySnapshot) end
+        return
+    end
+    KM.Safe(ns.OnCast, unit, spell)
+end)
 
 function ns.IsDeferred() return deferred end
 

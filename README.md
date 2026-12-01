@@ -50,16 +50,16 @@ King Maker used to be eleven separate addons (Scanner King, Econ King, Market Ki
 with one window: a sidebar of pages, a Home page with your numbers at a glance, one Settings page, and one crown on
 the minimap. Every feature is still there, and every old slash command still works.
 
-**Upgrading from 1.x keeps everything.** The download still has small folders with the old names (`Scanner_King`,
-`Econ_King`, ...). They carry your old settings, prices, history, ledger and the rest into King Maker the first time
-you log in, and King Maker tells you in chat when it's done. After that you can delete those old-name folders, or
-just leave them.
+**One folder, one line in your AddOns list.** Since 2.19.0 King Maker is just the `King_Maker` folder. Versions 2.0 to
+2.18 also came with small folders under the old names (`Scanner_King`, `Econ_King`, ...) that carried 1.x data in;
+your data moved the first time you logged in with one of them, so they're gone now (delete any that are left over).
+Still on 1.x? Install 2.18.0 first and log in once, so your old settings and history come along.
 
 ## Install
 
 1. Download `King_Maker.zip` from the [latest release](https://github.com/artificial-bones/King_Maker/releases/latest)
    (or let the CurseForge app install it).
-2. Unzip it and copy **every** folder in it into your AddOns folder (say yes to replace). On the Forever client it
+2. Unzip it and copy the `King_Maker` folder into your AddOns folder (say yes to replace). On the Forever client it
    is `World of Warcraft\_forever_\Interface\AddOns\` (if your client folder is named differently, use the one that
    holds your Forever client).
 3. Restart the game. A `/reload` isn't enough the first time: the game only finds new addons at startup.
@@ -94,7 +94,7 @@ Your settings and data live in `WTF`, not in the addon folders, so updating neve
 | Auction House | Price History | `/ek` | Every item's price and supply over time |
 | Auction House | Sales Ledger | `/mlk` | What you sold and bought, profit, buyers, what isn't selling |
 | Crafting | Crafting Profits | `/mk` | The most profitable crafts for your professions |
-| Crafting | Cooldowns | `/cdk` | Transmutes, Mooncloth and salt on every character, and what they're worth |
+| Crafting | Cooldowns | `/cdk` | Transmutes, Mooncloth, salt and Dedicated Study on every character, and what they're worth |
 | Gold | Profit & Loss | `/pnl` | Every sale matched to what you paid; what you hold, at cost and at today's price |
 | Gold | Inventory | `/ik` | Everything on every character, and your net worth |
 | Farming | Farming Ledger | `/farm` | Every farming session: what it made, gold per hour, graphs |
@@ -151,7 +151,8 @@ Your auction house mail as a ledger: what you actually made, where it came from,
 - **Summary**: profit, income, the auction house cut, spent and deposits lost, with a profit-per-day chart.
 - **Strategies** (Herbalism, Mining, Cloth, Mob drops...) so you see which farms pay off.
 - **Items**, **Not selling** (and why it might be stuck), **Buyers** and **Sellers**, and **Export** to a spreadsheet.
-- **My characters** beside the mailbox: click an alt to put its name in Send Mail.
+- **My characters** beside the mailbox: click an alt to put its name in Send Mail. It steps aside when you open a
+  letter, and folds down to its title bar with the **-** in its corner.
 - **Neutral auction houses**: their sales, purchases and expired auctions are recognised, and once you have any an
   All houses / Faction AH / Neutral AH button splits the ledger by house.
 
@@ -258,7 +259,8 @@ One tracker for everything you farm, and a ledger of every session.
 ### Cooldowns (new in 2.6)
 
 Every profession cooldown on every character: the transmutes (one shared timer, Forever's Legionite included),
-Mooncloth and the Salt Shaker, plus any other long cooldown your profession window shows.
+Mooncloth, the Salt Shaker and the Dedicated Study legacy talent (valued at the average essences it gives, learned
+from your own casts), plus any other long cooldown your profession window shows.
 
 - **What's ready**, with a red count by the page when one is ready on the character you're on (gold when only alts
   have one), a chat line and a sound when one comes ready, and a login line for your alts.
@@ -306,8 +308,8 @@ King Maker is free software under the [GNU General Public License v3](LICENSE).
 
 ## For maintainers
 
-The addon is `AddOns/King_Maker` (design: [docs/unified.md](docs/unified.md)); the other `AddOns/*` folders are the
-1.x stubs that move old saved data in. Tests: `cd AddOns/King_Maker && python tests/run.py`. To publish a release,
+The addon is `AddOns/King_Maker` (design: [docs/unified.md](docs/unified.md)), the only folder players get (2.0 to
+2.18 also shipped 1.x stub folders that moved old saved data in). Tests: `cd AddOns/King_Maker && python tests/run.py`. To publish a release,
 push a tag like `v2.0.0` (or run the **Release** workflow from the Actions tab): it zips `AddOns` into
 `King_Maker.zip`, attaches it to a GitHub release and uploads it to CurseForge. `./build.sh` makes the same zip
 locally.

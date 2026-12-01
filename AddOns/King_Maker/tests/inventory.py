@@ -109,6 +109,13 @@ assert st.ah[2589] == 6 and st.ah[118] is None and st.ahn[2589] is None
 L.execute("""OWNED = { { itemKey = { itemID = 2589 }, quantity = 4, status = 0 } }; FIRE("OWNED_AUCTIONS_UPDATED"); RUN_TIMERS()
 PLAYER.map = 1453""")
 assert stock()[ME].ah[2589] == 10
+# auctions seen more than 48 hours ago have ended (sold or back in the mail): they stop counting; recent ones stay
+L.execute("""InventoryKingDB.stock["Old-Alt"] = { ah = { [2589] = 42 }, ahn = { [2589] = 2 }, ahT = NOW - 3 * 86400 }""")
+ns.DropEndedAuctions()
+old = stock()["Old-Alt"]
+assert next(iter(old.ah.keys()), None) is None and next(iter(old.ahn.keys()), None) is None and old.ahT
+assert stock()[ME].ah[2589] == 10, "this character's auctions were just seen"
+L.execute('InventoryKingDB.stock["Old-Alt"] = nil')
 print("NEUTRAL AH OK")
 
 # What it's worth: market price, else lowest, else vendor

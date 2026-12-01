@@ -1,6 +1,6 @@
 # Cooldowns (new in King Maker 2.6)
 
-Every crafting cooldown on every character on one page: transmutes, Mooncloth and the Salt Shaker, what's ready,
+Every crafting cooldown on every character on one page: transmutes, Mooncloth, the Salt Shaker and Dedicated Study, what's ready,
 what to make with it and what that's worth. A red count on the sidebar tells you when one is ready on the character
 you're playing.
 
@@ -23,6 +23,14 @@ It's the **Crafting > Cooldowns** page of the King Maker window.
 | Transmute (all of them share one cooldown, Legionite included) | Alchemy | Philosopher's Stone | Arcanite 2 days, Legionite 47 hours, the rest 1 day |
 | Mooncloth | Tailoring | a moonwell | 4 days |
 | Refined Salt (Salt Shaker) | Leatherworking 250 | the Salt Shaker | 3 days |
+| Dedicated Study | the Professions legacy talent | every profession at 300 for essences | 23 hours |
+
+**Dedicated Study** gives 2 to 4 random Elemental Essences (Water, Earth, Air, Fire) when both your primary
+professions and all three secondary ones are at 300; below that it gives +1 skill instead, and the line shows
+"+1 skill" with no profit. It's worth the average number of essences times the average essence price (each essence's
+lowest auction weighted by its odds), after the 5% cut. King Maker counts what every cast really gives from your bags
+and blends that in, so the average and the odds become your own after a few dozen casts (a chat line after each cast
+says what it gave).
 
 Any other recipe your profession window shows with a cooldown of 2 hours or more is picked up by itself and gets
 its own line. If a transmute turns out not to share the cooldown, it moves to its own line too.
@@ -101,7 +109,8 @@ CooldownKing.UnregisterCallback(owner)
 ```
 
 Saved in `CooldownKingDB` (account-wide, schema 1). Times are server time (`GetServerTime()`), character keys
-"First Last-Realm", group keys `transmute`, `mooncloth`, `salt` or `r:<spellID>`.
+"First Last-Realm", group keys `transmute`, `mooncloth`, `salt`, `study` or `r:<spellID>`.
+`study` holds Dedicated Study's counted yields (casts, essences, per item, per count, last 60).
 
 ## Tests
 

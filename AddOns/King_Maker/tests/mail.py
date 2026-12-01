@@ -21,8 +21,9 @@ function GetInboxInvoiceInfo(i)
   local v = INBOX[i][4]; if not v then return nil end
   return v[1], v[2], v[3], v[4], v[5], v[6], v[7], 0, 0, v[8]
 end
-function GetInboxItem(i, n) local a = INBOX[i][5]; if a and (n or 1) == 1 then return a[1], a[2], 0, a[3] end end
-function GetInboxItemLink(i, n) local a = INBOX[i][5]; if a then return LINK(a[2]) end end
+-- attachment { name, id, n, n2, n3, ... }: n2... are more stacks of it in slots 2, 3, ...
+function GetInboxItem(i, n) local a = INBOX[i][5]; n = n or 1; if a and a[n + 2] then return a[1], a[2], 0, a[n + 2] end end
+function GetInboxItemLink(i, n) local a = INBOX[i][5]; n = n or 1; if a and a[n + 2] then return LINK(a[2]) end end
 function MAIL(box) INBOX = box; FIRE("MAIL_SHOW"); RUN_TIMERS() end
 function HASFONT(s) for _, t in ipairs(FONTS) do if t.text and tostring(t.text):find(s, 1, true) then return true end end return false end
 function BTN(text) for _, f in ipairs(FRAMES) do if type(rawget(f, "label")) == "table" and f.label.text == text and f.SetLabel then return f end end end
@@ -112,6 +113,11 @@ L.execute('MAIL({ { "Auction successful: Linen Cloth", 0, 30, { "seller_temp_inv
 assert len(entries(L)) == 4
 # leaving the mailbox says what was added
 L.execute('FIRE("MAIL_CLOSED")'); assert "sold for" in last(L) and "bought for" in last(L) and "King Maker" in last(L), last(L)
+# a commodity bought in several stacks comes as one mail, a stack per slot: every slot counts (before 2.19.0 only slot 1 was read)
+L.execute('MAIL({ { "Auction won: Copper Ore", 0, 30, { "buyer", "Copper Ore", "Ann", 21740, 21740, 0, 0, 20 }, { "Copper Ore", 2770, 20, 20, 20, 20, 20 } } })')
+many = entries(L)[-1]
+assert many.k == "buy" and many.n == 100 and many.g == 21740 and many.item == 2770, (many.n, many.g)
+L.execute("table.remove(MailKingDB.entries)")
 print("MAILBOX OK")
 
 # The ledger
@@ -387,6 +393,7 @@ InventoryKingDB = { chars = {
 RestedKingDB = { chars = { ["Fresh-Forever"] = { name = "Fresh", realm = "Forever", class = "DRUID", level = 1 },
   ["Bank-Forever"] = { name = "Bank", realm = "Forever", class = "MAGE", level = 6 } } }
 MailFrame = CreateFrame("Frame", "MailFrame")
+OpenMailFrame = CreateFrame("Frame", "OpenMailFrame"); OpenMailFrame:Hide()
 SendMailFrame = CreateFrame("Frame", "SendMailFrame"); SendMailFrame:Hide()
 SendMailNameEditBox = CreateFrame("EditBox", "SendMailNameEditBox")
 SendMailSubjectEditBox = CreateFrame("EditBox", "SendMailSubjectEditBox")
@@ -408,6 +415,19 @@ row = [f for f in L.eval("FRAMES").values() if f.alt is not None and f.alt.name 
 click(row)
 assert L.eval("SendMailNameEditBox:GetText()") == "Bank" and L.eval("SendMailFrame.shown") is True
 assert L.eval("FOCUSED") == "subject" and row.sel.shown is True
+# the - button folds it to its title bar, remembered; + brings the list back
+assert panel.min.text.text == "-"
+click(panel.min)
+assert L.eval("MailKingDB.ui.altsMin") is True and panel.min.text.text == "+" and panel.h == 30 and row.shown is False
+assert "(3)" in panel.title.text, panel.title.text
+L.execute('MailFrame:Hide(); MailFrame:Show(); FIRE("MAIL_SHOW")'); assert panel.h == 30, "still folded next visit"
+click(panel.min); assert L.eval("MailKingDB.ui.altsMin") is False and panel.h > 30 and row.shown is True
+assert panel.title.text == "My characters"
+# an opened letter shows where the panel sat: it moves beside the letter, and back when the letter closes
+L.execute("OpenMailFrame:Show()")
+assert panel.point[2].name == "OpenMailFrame" and panel.point[3] == "TOPRIGHT"
+L.execute("OpenMailFrame:Hide()")
+assert panel.point[2].name == "MailFrame" and panel.point[3] == "TOPRIGHT"
 # the setting and /mlk alts hide and show it
 mlk = L.eval("SlashCmdList.MAILKING")
 mlk("alts off"); assert L.eval("MailKingDB.ui.alts") is False and panel.shown is False

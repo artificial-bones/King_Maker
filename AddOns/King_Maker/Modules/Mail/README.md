@@ -112,6 +112,9 @@ when you last logged out. Click one and its name goes in the **To:** box of Send
 Inbox it switches to Send Mail for you), and the cursor moves to the subject. The one you're mailing
 is highlighted. Scroll it if you have more than 16.
 
+Open a letter and the list moves over to make room, to the right of the letter, and comes back when you close
+it. The **-** in its corner folds it down to its title bar (**+** brings it back); it stays folded until you unfold it.
+
 A character shows up once you've logged in to it with King Maker. Forever names have a
 surname; a character last saved by King Maker 2.2 or older shows its first name only until you log in to
 it again, or until you send it mail (or it sends you mail) with its full name, which the list remembers. Turn the list off in **Settings >

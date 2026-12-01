@@ -136,7 +136,7 @@ local function fillRow(r, row, cells)
     local spell, v = nil, nil
     if not row.unread then spell, v = ns.Pick(row.key, row.gk) end
     row.each, row.week = v and v.profit, v and v.perWeek
-    if r.icon then r.icon:SetTexture(ns.ItemIcon(v and v.item or (g and g.icon)) or "Interface\\Icons\\INV_Misc_PocketWatch_01") end
+    if r.icon then r.icon:SetTexture((v and v.icon) or ns.ItemIcon(v and v.item or (g and g.icon)) or "Interface\\Icons\\INV_Misc_PocketWatch_01") end
     local label = g and g.label or row.gk
     cells.name:SetText(g and g.discovered and hex(C.accent, label) or label)
     cells.char:SetText(charText(row.c, row.key, KM.Char()) .. (row.me and grey(" (you)") or ""))
@@ -157,10 +157,10 @@ local function fillRow(r, row, cells)
         r.cdBar:Set(row.frac or 0, row.ready and C.good or (row.left and row.left < 3600 and C.warn or C.accent))
     end
     cells.status:SetText(ns.StatusText(row))
-    cells.make:SetText(v and v.item and ns.ItemName(v.item) or grey("-"))
+    cells.make:SetText(v and v.skillUp and grey("+1 skill") or (v and v.item and ns.MakeName(v)) or grey("-"))
     cells.each:SetText(signed(row.each))
     cells.week:SetText(signed(row.week))
-    cells.mats:SetText(spell and matsText(row.key, spell) or grey("-"))
+    cells.mats:SetText(v and v.study and grey("none") or spell and matsText(row.key, spell) or grey("-"))
     r:SetAlpha(row.old and 0.5 or 1)
 end
 
@@ -185,6 +185,7 @@ local function rowTip(r)
         end
         if g and g.where then GameTooltip:AddDoubleLine("Made", g.where, 1, 1, 1, 1, 1, 1) end
         if g and g.shared then GameTooltip:AddLine("Every transmute shares this one cooldown.", 0.8, 0.8, 0.8) end
+        if g and g.talent then GameTooltip:AddLine("A legacy talent: 2 to 4 random Elemental Essences when both your primary professions and all three secondary ones are at 300; otherwise +1 skill in your lowest.", 0.8, 0.8, 0.8, true) end
         local n, share, last = ns.Pace(row.key, row.gk)
         GameTooltip:AddDoubleLine("Last crafted", last and (KM.Ago(last) .. " ago") or "not seen", 1, 1, 1, 1, 1, 1)
         if n > 0 then GameTooltip:AddDoubleLine("Last 28 days", n .. " crafts (" .. math.floor(share * 100 + 0.5) .. "% of the most)", 1, 1, 1, 1, 1, 1) end
@@ -210,7 +211,7 @@ function ns.RowMenu(owner, row)
             if #choices > 1 then
                 local current = ns.Pick(row.key, row.gk)
                 for _, v in ipairs(choices) do
-                    root:CreateRadio("Make: " .. ns.ItemName(v.item), function() return current == v.spell end,
+                    root:CreateRadio("Make: " .. ns.MakeName(v), function() return current == v.spell end,
                         function() ns.SetPick(row.key, row.gk, v.spell) end)
                 end
             end
@@ -364,7 +365,27 @@ local function drawDetail()
     local rows = {}
     local function add(a, b) rows[#rows + 1] = { a, b } end
     local item = v and v.item
-    if item then
+    if v and v.study then
+        -- Dedicated Study: a random essence, valued at the chance-weighted average
+        local st = ns.db.study
+        add("Make", string.format("Elemental Essence x%.2f", v.made) .. grey(st.casts > 0 and "   your average" or "   2 to 4, random"))
+        if v.skillUp then add("This character", hex(C.warn, "+1 skill in your lowest profession, no essences")) end
+        add("Each essence", (v.missing and hex(C.bad, "no price for " .. ns.ItemName(v.missing)) or short(v.price)) .. grey("   weighted by the odds"))
+        local odds = {}
+        for i, e in ipairs(ns.StudyList()) do
+            if i > 4 then break end
+            odds[#odds + 1] = ns.ItemName(e.id):gsub("^Essence of ", "") .. " " .. math.floor(e.p * 100 + 0.5) .. "%"
+        end
+        add("Odds", table.concat(odds, ", "))
+        add("Profit each", signed(v.profit) .. grey("   no materials, after the 5% cut"))
+        local dur = ns.Dur(spell)
+        add("Per week", signed(v.perWeek) .. grey(string.format("   %.2f casts (1 / %s)", 7 * 86400 / dur, ns.Duration(dur))))
+        add("Counted", st.casts > 0 and string.format("%d casts, %d essences (%.2f each)", st.casts, st.got, st.got / st.casts) or grey("no casts yet: King Maker counts each one"))
+        if not v.skillUp then
+            local n, share, last = ns.Pace(row.key, row.gk)
+            add("Last cast", (last and (KM.Ago(last) .. " ago") or "not seen") .. grey(n > 0 and string.format("; %d in 28 days (%d%%)", n, math.floor(share * 100 + 0.5)) or ""))
+        end
+    elseif item then
         local best = choices[1] and choices[1].spell == spell
         add("Make", ns.ItemName(item) .. ((v.made or 1) > 1 and (" x" .. v.made) or "") .. grey(best and "   best now" or "   your pick"))
         local depth = ""
@@ -393,7 +414,7 @@ local function drawDetail()
     detail.choices:SetRows(choices, function(r, c, cells)
         r.item = c.item
         if r.icon then r.icon:SetTexture(ns.ItemIcon(c.item)) end
-        cells.make:SetText((c.spell == spell and hex(C.accent, "* ") or "") .. ns.ItemName(c.item))
+        cells.make:SetText((c.spell == spell and hex(C.accent, "* ") or "") .. ns.MakeName(c))
         cells.cost:SetText(c.missing and grey("no price") or short(c.cost))
         cells.each:SetText(signed(c.profit))
         cells.day:SetText(signed(c.perDay) .. grey(" (" .. ns.Duration(c.dur) .. ")"))
@@ -610,7 +631,7 @@ end
 KM.RegisterPage({
     id = "cooldowns", group = "craft", label = "Cooldowns", icon = icon(), order = 30, crownBadge = true,
     title = "Cooldowns",
-    subtitle = "Transmutes, Mooncloth and salt on every character: what's ready, what to make, what it's worth.",
+    subtitle = "Transmutes, Mooncloth, salt and Dedicated Study on every character: what's ready, what to make, what it's worth.",
     badge = function() return ns.Badge() end,
     build = buildPage, refresh = refresh, hide = hide,
 })

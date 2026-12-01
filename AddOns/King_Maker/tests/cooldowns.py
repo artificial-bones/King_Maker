@@ -72,7 +72,7 @@ print("LOAD OK")
 # --- 2. the catalogue against Market's data --------------------------------------------------------------------------
 M = KM.mods.Market
 for spell, cat in ns.CATALOGUE.items():
-    if spell == 19566:
+    if spell in (19566, 1225469):
         continue
     r = M.Recipe(spell)
     assert r, f"Market knows {spell}"
@@ -386,6 +386,56 @@ assert not KM.errorShown
 texts = [x for x in L.eval("TEXTS()").values()]
 assert any("CD 2d" in x for x in texts if isinstance(x, str)), "cooldown recipes tagged on Crafting Profits"
 print("INTEGRATIONS OK")
+
+# --- Dedicated Study: a legacy talent, valued at the chance-weighted essence, yields counted from the bags -----------
+L.execute("""
+ITEM(7080, "Essence of Water", { class = 7 }); ITEM(7082, "Essence of Air", { class = 7 }); ITEM(7078, "Essence of Fire", { class = 7 })
+ITEM(12808, "Essence of Undeath", { class = 7 })
+ScannerKingDB.prices[7080] = { p = 60000, t = 990 }; ScannerKingDB.prices[7082] = { p = 20000, t = 990 }
+ScannerKingDB.prices[7078] = { p = 12000, t = 990 }
+KNOWN_SPELLS[1225469] = true
+for _, p in ipairs(PROFS) do p.cur = 300 end
+FIRE('SPELLS_CHANGED'); FIRE('SKILL_LINES_CHANGED'); RUN_TIMERS()
+""")
+assert ns.GroupOf(1225469) == "study" and ns.Dur(1225469) == 23 * 3600
+st = me().cds.study
+assert st and st.known[1225469], "the talent known (spellbook): tracked, no profession needed"
+assert not me().unread.study
+odds, avg = ns.StudyOdds()
+assert avg == 3 and all(abs(odds[i] - 0.25) < 1e-9 for i in (7080, 7076, 7082, 7078)), "the prior: 3 each, even odds"
+v = ns.Value(1225469)
+each = (60000 + 8000 + 20000 + 12000) / 4
+assert v.study and v.name == "Elemental Essence" and v.cost == 0 and abs(v.price - each) < 1e-6
+assert abs(v.profit - each * 3 * 0.95) < 1e-6 and v.item == 7080, "Water carries most of the value"
+_, pv, _ = ns.Pick("Jay-Forever", "study")
+assert abs(pv.perWeek - v.profit * 7 * 24 / 23) < 1e-3
+assert 7080 in list(ns.WatchedItems().values()) and 12808 in list(ns.WatchedItems().values())
+# a cast: essences counted at the start, the gain recorded once
+L.execute("BAGS[0][7] = { id = 7080, count = 2 }; FIRE('UNIT_SPELLCAST_START', 'player', 'Cast-9', 1225469)")
+L.execute("BAGS[0][7].count = 5; BAGS[0][8] = { id = 7082, count = 1 }")
+L.execute("FIRE('UNIT_SPELLCAST_SUCCEEDED', 'player', 'Cast-9', 1225469); RUN_TIMERS()")
+S = db().study
+assert S.casts == 1 and S.got == 4 and S["items"][7080] == 3 and S["items"][7082] == 1 and S.counts[4] == 1, "4 essences counted once"
+assert any("Dedicated Study gave 1 Essence of Air, 3 Essence of Water" in o for o in outputs(L))
+assert me().cds.study.ready > NOW() and me().cds.study.est
+odds, avg = ns.StudyOdds()
+assert abs(avg - (6 + 4) / 3) < 1e-9 and abs(odds[7080] - 4 / 8) < 1e-9 and abs(odds[7078] - 1 / 8) < 1e-9
+# nothing new in the bags: nothing recorded
+L.execute("ADVANCE(23 * 3600); FIRE('UNIT_SPELLCAST_START', 'player', 'Cast-10', 1225469); FIRE('UNIT_SPELLCAST_SUCCEEDED', 'player', 'Cast-10', 1225469); RUN_TIMERS()")
+assert db().study.casts == 1 and not ns.StudyPending()
+# below 300 somewhere: a skill-up, no profit
+L.execute("PROFS[#PROFS + 1] = { name = 'Cooking', cur = 250, max = 300 }; FIRE('SKILL_LINES_CHANGED'); RUN_TIMERS()")
+_, pv, _ = ns.Pick("Jay-Forever", "study")
+assert pv.skillUp and pv.profit is None
+L.execute("table.remove(PROFS); FIRE('SKILL_LINES_CHANGED'); RUN_TIMERS()")
+ns.InitDB()
+assert db().study.casts == 1
+L.execute("SLASH('/km cooldowns')")
+L.execute("CooldownKingDB.ui.selected = 'Jay-Forever|study'"); KM.Refresh('cooldowns')
+assert not KM.errorShown, last(L)
+texts = [x for x in L.eval("TEXTS()").values() if isinstance(x, str)]
+assert any("Elemental Essence x3.33" in x for x in texts) and any("Water 50%" in x for x in texts), "the detail panel"
+print("STUDY OK")
 
 # --- 19. nothing crafts ---------------------------------------------------------------------------------------------
 assert len(list(L.eval("CRAFTED").values())) == 0

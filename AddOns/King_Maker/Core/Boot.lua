@@ -13,6 +13,8 @@ local addonName, KM = ...
 --   * moved before: the stub's copy is stale (or identical); the module's live table is put back.
 -- While the stubs stay installed the game keeps writing the same tables to both files, which is harmless (and
 -- keeps the King Dashboard reading the old file names). Deleting the stub folders later loses nothing.
+-- 2.19.0 stopped shipping the stubs (every 2.x player's data had moved by then; they only cluttered the AddOns
+-- list). This move stays for anyone who still has a stub folder installed.
 
 KM.LEGACY = {
     Scanner_King = { var = "ScannerKingDB", mod = "Scanner" },

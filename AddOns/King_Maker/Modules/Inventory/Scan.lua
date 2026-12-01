@@ -141,6 +141,20 @@ function ns.ReadAuctions()
     note(who, "ah", all)
 end
 
+-- Auctions last at most 48 hours: auctions last seen longer ago than that have sold or come back by now (the gold or
+-- the items are in the mailbox, which counts them when it's opened). Before 2.19.0 they were kept until the character next looked
+-- at the auction house, so an alt's long-gone auctions still counted as stock and worth.
+local AUCTION_LONGEST = 48 * 3600
+function ns.DropEndedAuctions()
+    if not ns.db then return end
+    local now = ns.Now()
+    for _, s in pairs(ns.db.stock) do
+        if s.ahT and now - s.ahT > AUCTION_LONGEST and (next(s.ah or {}) or next(s.ahn or {})) then
+            s.ah, s.ahn = {}, {}
+        end
+    end
+end
+
 -- How many of an item this character has up on the neutral auction house (0 for none).
 function ns.NeutralAH(who, id)
     local s = ns.db and ns.db.stock[who]
@@ -172,6 +186,7 @@ local function soon(key, fn)
     C_Timer.After(0.5, function()
         waiting[key] = nil
         fn()
+        ns.DropEndedAuctions()
         if ns.Snapshot then ns.Snapshot() end
         if ns.Refresh then ns.Refresh() end
         if ns.Fire then ns.Fire(key == "char" and "MONEY" or "STOCK") end
@@ -186,6 +201,7 @@ local function bags() ns.ReadBags(); ns.ReadBank() end
 f:SetScript("OnEvent", function(_, event, arg)
     if not ns.db then return end
     if event == "PLAYER_LOGIN" then
+        ns.DropEndedAuctions()
         ns.NoteChar()
         soon("bags", bags)
     elseif event == "PLAYER_MONEY" or event == "PLAYER_LEVEL_UP" then

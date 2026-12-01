@@ -10,6 +10,7 @@ local ns = KM.Module("Cooldowns")
 -- members by profit per day of cooldown, because Arcanite's two days block two days of essences.
 
 local WEEK, DAY = 7 * 86400, 86400
+local CUT = 0.95
 
 local function market()
     local m = KM.mods.Market
@@ -20,6 +21,10 @@ end
 -- { spell, item, prof, skill, reagents = { id, count, ... }, made }
 function ns.Recipe(spell)
     local cat = ns.CATALOGUE[spell]
+    if cat and cat.study then   -- Dedicated Study: no materials, a random essence
+        local _, avg = ns.StudyOdds()
+        return { spell = spell, item = ns.STUDY.essences[1], study = true, reagents = {}, made = avg }
+    end
     if cat and cat.recipe then
         local r = cat.recipe
         return { spell = spell, item = r.item, prof = r.prof, skill = r.skill, reagents = r.reagents, made = r.made or 1 }
@@ -44,9 +49,77 @@ local function isVendor(id)
     return m and m.VENDOR_ITEMS and m.VENDOR_ITEMS[id] and true or false
 end
 
+-- Dedicated Study's odds: { [item] = chance } and the average essences a cast gives. Each of the four Elemental
+-- Essences starts with one imagined drop and the count with two imagined casts at the middle of 2-4, then every
+-- counted cast (db.study) is added: the first casts can't swing it, and after a few dozen it's the player's own.
+function ns.StudyOdds()
+    local S = ns.STUDY
+    local st = ns.db and ns.db.study or { casts = 0, got = 0, items = {} }
+    local n, total = {}, 0
+    for _, id in ipairs(S.essences) do n[id] = 1 end
+    for id, k in pairs(st.items or {}) do n[id] = (n[id] or 0) + k end
+    for _, k in pairs(n) do total = total + k end
+    local odds = {}
+    for id, k in pairs(n) do odds[id] = k / total end
+    local avg = ((S.min + S.max) / 2 * 2 + (st.got or 0)) / (2 + (st.casts or 0))
+    return odds, avg
+end
+
+-- The essences by chance, most likely first: { { id, p, price } }.
+function ns.StudyList()
+    local m = market()
+    local odds = ns.StudyOdds()
+    local out = {}
+    for id, p in pairs(odds) do out[#out + 1] = { id = id, p = p, price = m and ns.Call(m.AHPrice, id) or nil } end
+    table.sort(out, function(a, b) if a.p ~= b.p then return a.p > b.p end return a.id < b.id end)
+    return out
+end
+
+-- Dedicated Study's value: average essences x the chance-weighted lowest auction, after the 5% cut. No materials,
+-- so buying and farming agree. item = the essence carrying most of the value (its icon and price chart).
+function ns.StudyValue(spell)
+    if not market() then return nil end
+    local _, avg = ns.StudyOdds()
+    local each, top, topV, missing = 0, nil, -1, nil
+    for _, e in ipairs(ns.StudyList()) do
+        if e.price then
+            each = each + e.p * e.price
+            if e.p * e.price > topV then top, topV = e.id, e.p * e.price end
+        else
+            missing = missing or e.id
+        end
+    end
+    local v = { spell = spell, item = top or ns.STUDY.essences[1], study = true, name = "Elemental Essence", made = avg,
+        cost = 0, mats = {}, missing = missing, price = (not missing) and each or nil }
+    if C_Spell and C_Spell.GetSpellTexture then v.icon = ns.Call(C_Spell.GetSpellTexture, spell) end
+    if not missing then
+        v.sale = each * avg * CUT
+        v.buyProfit, v.farmGain, v.profit = v.sale, v.sale, v.sale
+    end
+    return v
+end
+
+-- Does Dedicated Study give essences on this character: every profession we know of at 300 (it reads them
+-- from the game; Fishing isn't among them). nil when nothing's known.
+function ns.StudyMaxed(c)
+    local any = false
+    for _, s in pairs(c and c.profs or {}) do
+        any = true
+        if s < 300 then return false end
+    end
+    return any or nil
+end
+
+-- What a cooldown makes, for text: "Elemental Essence" for Dedicated Study, else the product's name.
+function ns.MakeName(v, spell)
+    if v and v.name then return v.name end
+    return ns.ItemName((v and v.item) or (spell and ns.Product(spell)))
+end
+
 -- { spell, item, made, profit (headline, per craft), buyProfit, farmGain, sale, cost, price, listed, missing, mats }
 -- or nil when Market isn't loaded or the recipe is unknown. profit is nil until every price is known.
 function ns.Value(spell)
+    if ns.CATALOGUE[spell] and ns.CATALOGUE[spell].study then return ns.StudyValue(spell) end
     local m, r = market(), ns.Recipe(spell)
     if not (m and r) then return nil end
     local row = ns.Call(m.Evaluate, r, "buy", { noDE = true })
@@ -81,6 +154,10 @@ function ns.Choices(key, gk)
     local list = {}
     for _, spell in ipairs(ns.KnownBy(key, gk)) do
         local v = ns.Value(spell) or { spell = spell, item = ns.Product(spell) }
+        if v.study and ns.StudyMaxed(ns.db.chars[key]) == false then
+            -- below 300 somewhere: the talent levels the lowest skill instead, no essences
+            v.profit, v.buyProfit, v.farmGain, v.sale, v.skillUp = nil, nil, nil, nil, true
+        end
         v.dur = ns.Dur(spell)
         v.perDay, v.perWeek = ns.PerDay(v.profit, v.dur), ns.PerWeek(v.profit, v.dur)
         list[#list + 1] = v
@@ -222,6 +299,7 @@ function ns.WatchedItems()
         end
     end
     if spells[19566] then for _, id in ipairs(ns.DOWNSTREAM) do add(id) end end
+    if spells[ns.STUDY.spell] then for _, id in ipairs(ns.STUDY.watch) do add(id) end end
     return out
 end
 

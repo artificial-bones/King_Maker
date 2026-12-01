@@ -11,6 +11,9 @@ local C = UI.C
 -- (class, level, faction, gold); a character shows up here once you've logged in to it with King Maker.
 -- Our own frame, anchored to the right of MailFrame (never parented to it or changing it). The only Blizzard
 -- things touched are the To: and Subject boxes (SetText, SetFocus) and the Send Mail tab's click.
+--
+-- 2.19.0: an opened letter (OpenMailFrame) shows where the panel sat, so the panel moves to the right of the letter
+-- while it's open; and the - button in its corner folds it down to its title bar (remembered: db.ui.altsMin).
 
 local W, ROW_H, MAX_ROWS = 210, 22, 16
 
@@ -154,8 +157,20 @@ local function makeRow(i)
     return r
 end
 
+local function folded() return ns.db and ns.db.ui.altsMin end
+
 function ns.RefreshAlts()
     if not (panel and panel:IsShown()) then return end
+    panel.min:SetText(folded() and "+" or "-")
+    if folded() then
+        for i = 1, MAX_ROWS do rows[i]:Hide() end
+        panel.empty:Hide()
+        panel.more:SetText("")
+        panel.title:SetText("My characters" .. (#list > 0 and ("  |cff808080(" .. #list .. ")|r") or ""))
+        panel:SetHeight(30)
+        return
+    end
+    panel.title:SetText("My characters")
     local n = math.min(#list, MAX_ROWS)
     offset = math.max(0, math.min(offset, #list - n))
     local to = current()
@@ -190,6 +205,28 @@ local function build()
     panel.title = UI.Text(panel, 13, C.accent)
     panel.title:SetPoint("TOPLEFT", 10, -10)
     panel.title:SetText("My characters")
+    -- fold it down to the title bar (and back): the mailbox has no room to spare
+    panel.min = CreateFrame("Button", nil, panel)
+    panel.min:SetSize(20, 20)
+    panel.min:SetPoint("TOPRIGHT", -5, -5)
+    panel.min.text = UI.Text(panel.min, 16, C.muted, "CENTER")
+    panel.min.text:SetPoint("CENTER", 0, 1)
+    panel.min.SetText = function(self, t) self.text:SetText(t) end
+    panel.min:SetScript("OnClick", function()
+        UI.Click()
+        ns.db.ui.altsMin = not ns.db.ui.altsMin
+        ns.RefreshAlts()
+    end)
+    panel.min:SetScript("OnEnter", function(self)
+        self.text:SetTextColor(1, 1, 1)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(folded() and "Show my characters" or "Fold this away")
+        GameTooltip:Show()
+    end)
+    panel.min:SetScript("OnLeave", function(self)
+        self.text:SetTextColor(unpack(C.muted))
+        GameTooltip:Hide()
+    end)
     panel.more = UI.Text(panel, 10, C.dim)
     panel.more:SetPoint("BOTTOMLEFT", 10, 4)
     panel.empty = UI.Para(panel, 11, C.muted, W - 20)
@@ -206,6 +243,19 @@ local function build()
     end
 end
 
+-- Beside the mail window, or beside the letter you have open (it shows where the panel would be).
+function ns.PlaceAlts()
+    if not panel then return end
+    panel:ClearAllPoints()
+    if OpenMailFrame and OpenMailFrame:IsShown() then
+        panel:SetPoint("TOPLEFT", OpenMailFrame, "TOPRIGHT", 4, 0)
+    elseif MailFrame then
+        panel:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", 4, 0)
+    else
+        panel:SetPoint("LEFT", UIParent, "LEFT", 420, 120)
+    end
+end
+
 function ns.ShowAlts(show)
     if show and not ns.db.ui.alts then show = false end
     if not show then
@@ -213,12 +263,7 @@ function ns.ShowAlts(show)
         return
     end
     if not panel then build() end
-    panel:ClearAllPoints()
-    if MailFrame then
-        panel:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", 4, 0)
-    else
-        panel:SetPoint("LEFT", UIParent, "LEFT", 420, 120)
-    end
+    ns.PlaceAlts()
     list, offset = ns.Alts(), 0
     panel:Show()
     ns.RefreshAlts()
@@ -278,6 +323,10 @@ local function hookMailFrame()
     hooked = true
     MailFrame:HookScript("OnShow", function() if ns.db then KM.Safe(ns.ShowAlts, true) end end)
     MailFrame:HookScript("OnHide", function() if ns.db then KM.Safe(ns.ShowAlts, false) end end)
+    if OpenMailFrame and OpenMailFrame.HookScript then
+        OpenMailFrame:HookScript("OnShow", function() KM.Safe(ns.PlaceAlts) end)
+        OpenMailFrame:HookScript("OnHide", function() KM.Safe(ns.PlaceAlts) end)
+    end
 end
 
 local f = CreateFrame("Frame")

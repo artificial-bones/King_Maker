@@ -22,6 +22,7 @@ AddOns/King_Maker/                 the addon (folder = TOC name = "King_Maker")
   tests/                           mock.lua (workspace wow_mock), km.py (loader), core.py, <module>.py, run.py
 AddOns/<1.x name>/                 stubs: <name>.toc (Dependencies: King_Maker, SavedVariables: <old var>,
                                    X-KingMaker-Stub: 1) + Stub.lua (a comment). They carry old data in, then can go.
+                                   Shipped 2.0 to 2.18; removed in 2.19.0 (Boot's move still works if one is installed).
 ```
 
 ## 2. The data move (Core/Boot.lua)

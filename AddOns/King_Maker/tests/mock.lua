@@ -756,7 +756,7 @@ end
 ---------------------------------------------------------------- mail
 AUCTION_SOLD_MAIL_SUBJECT, AUCTION_WON_MAIL_SUBJECT = "Auction successful: %s", "Auction won: %s"
 AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT, AUCTION_OUTBID_MAIL_SUBJECT = "Auction expired: %s", "Auction cancelled: %s", "Outbid on %s"
--- INBOX[i] = { subject=, money=, days=, sender=, invoice = { type=, item=, who=, bid=, buyout=, dep=, cut=, n= }, att = { name=, id=, n= } }
+-- INBOX[i] = { subject=, money=, days=, sender=, invoice = { type=, item=, who=, bid=, buyout=, dep=, cut=, n= }, att = { name=, id=, n=, more= } }
 INBOX = {}
 function GetInboxNumItems() return #INBOX end
 function GetInboxHeaderInfo(i) local m = INBOX[i]; return nil, nil, m.sender or "Auction House", m.subject, m.money or 0, 0, m.days or 30, m.att and 1 or nil, false, false, false, false end
@@ -764,8 +764,15 @@ function GetInboxInvoiceInfo(i)
   local v = INBOX[i].invoice; if not v then return nil end
   return v.type, v.item, v.who, v.bid or 0, v.buyout or 0, v.dep or 0, v.cut or 0, 0, 0, v.n or 1
 end
-function GetInboxItem(i, n) local a = INBOX[i].att; if a and (n or 1) == 1 then return a.name, a.id, 0, a.n or 1 end end
-function GetInboxItemLink(i, n) local a = INBOX[i].att; if a then return LINK(a.id) end end
+-- att.more = { n, n, ... }: more stacks of the same item in slots 2, 3, ... (a commodity bought in several stacks)
+function GetInboxItem(i, n)
+  local a = INBOX[i].att; n = n or 1
+  if not a then return end
+  if n == 1 then return a.name, a.id, 0, a.n or 1 end
+  local c = a.more and a.more[n - 1]
+  if c then return a.name, a.id, 0, c end
+end
+function GetInboxItemLink(i, n) local a = INBOX[i].att; n = n or 1; if a and (n == 1 or (a.more and a.more[n - 1])) then return LINK(a.id) end end
 function TakeInboxMoney() end
 function TakeInboxItem() end
 function OPEN_MAIL(box) INBOX = box; FIRE("MAIL_SHOW"); FIRE("MAIL_INBOX_UPDATE"); RUN_TIMERS() end

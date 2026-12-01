@@ -228,14 +228,24 @@ local function legacySeen(kind, names, counts, moneys, whos, expiry)
     return false
 end
 
+-- The item a mail carries and how many, every attachment slot counted: a commodity bought (or come back) in more than
+-- one stack arrives as one mail with a stack per slot (100 Plaguebloom = five slots of 20). Before 2.19.0 only slot 1 was
+-- read, so such a purchase was recorded as one stack and its cost each came out several times too high.
 local function attachment(i)
     if not GetInboxItem then return nil end
-    local name, id, _, count = GetInboxItem(i, 1)
-    if not id and GetInboxItemLink then
-        local link = GetInboxItemLink(i, 1)
-        id = link and tonumber(link:match("item:(%d+)"))
+    local name, id, count, total
+    for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+        local n, aid, _, c = GetInboxItem(i, a)
+        if not aid and n and GetInboxItemLink then
+            local link = GetInboxItemLink(i, a)
+            aid = link and tonumber(link:match("item:(%d+)"))
+        end
+        if n or aid then
+            if not (name or id) then name, id, count = n, aid, c end
+            if (aid and aid == id) or (not aid and n == name) then total = (total or 0) + (c or 1) end
+        end
     end
-    return name, id, count
+    return name, id, total or count
 end
 
 -- Records mail i if it's an auction house mail not recorded before. Returns the entry.
@@ -273,7 +283,10 @@ function ns.ReadMail(i, met)
     elseif kind == "buy" then
         local aName, aID, aCount = attachment(i)
         e.name, e.who = inv.name or aName or name, inv.who
-        e.n = (inv.n and inv.n > 0 and inv.n) or aCount or e.n
+        -- the larger of the invoice's count and the attachments' (either can fall short: a commodity invoice can say
+        -- 0 or one stack), else the subject's
+        local cnt = math.max(inv.n or 0, aCount or 0)
+        e.n = cnt > 0 and cnt or e.n
         e.g = inv.bid or 0
         e.item = aID or ns.ItemID(e.name)
         ns.LearnItem(e.name, e.item)
