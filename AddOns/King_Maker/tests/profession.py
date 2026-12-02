@@ -396,6 +396,52 @@ L.execute("BAD:SetParent(nil)")
 L.execute("TAB:Hide()"); ns.Place()
 assert L.eval("KingMakerProfessionPanel.points[#KingMakerProfessionPanel.points][4]") == 4, "hidden tabs don't count"
 
+# --- 2.20.0: docking (Core/Dock.lua) ----------------------------------------------------------------------------------
+P = "KingMakerProfessionPanel.points[#KingMakerProfessionPanel.points]"
+# another addon's panel docked on the same edge: the panel steps past it instead of sitting on top of it
+L.execute("""
+UIParent:SetSize(2000, 1200)
+OTHER = CreateFrame("Frame", "OtherAddonPanel", UIParent); OTHER:EnableMouse(true)
+OTHER.GetLeft, OTHER.GetRight, OTHER.GetTop, OTHER.GetBottom = function() return 802 end, function() return 1102 end, function() return 700 end, function() return 300 end
+""")
+ns.Place()
+pt = L.eval(P); assert pt[1] == "TOPLEFT" and pt[3] == "TOPRIGHT" and pt[4] == 4 + 302, list(pt.values())
+# a frame that takes no mouse (an invisible holder) isn't a panel: no step
+L.execute("OTHER:EnableMouse(false)"); ns.Place(); assert L.eval(P)[4] == 4
+L.execute("OTHER:EnableMouse(true)")
+# no room left on the right: the left side instead, when it fits there
+L.execute("UIParent:SetSize(1300, 1200); ProfessionsFrame.GetLeft = function() return 600 end")
+ns.Place()
+pt = L.eval(P); assert pt[1] == "TOPRIGHT" and pt[3] == "TOPLEFT" and ns.dock.side == "left", list(pt.values())
+L.execute("UIParent:SetSize(2000, 1200); ProfessionsFrame.GetLeft = function() return 100 end"); ns.Place()
+assert ns.dock.side == "right"
+# drag it away: it stays where it was dropped (saved), the Dock button shows, the window no longer moves it
+dockbtn = ns.dock.button
+assert dockbtn.shown is False
+L.execute("""
+local p = KingMakerProfessionPanel
+p:RunScript("OnDragStart"); p.left, p.top = 300, 900; p:RunScript("OnDragStop"); p:RunScript("OnMouseUp", "LeftButton")
+""")
+assert L.eval("KingMakerDB.ui.docks.profession.x") == 300 and L.eval("KingMakerDB.ui.docks.profession.y") == 900
+pt = L.eval(P); assert pt[1] == "TOPLEFT" and L.eval(P + "[2] == UIParent") and pt[3] == "BOTTOMLEFT" and pt[4] == 300 and pt[5] == 900
+assert dockbtn.shown is True and ns.dock.IsFree(ns.dock)
+L.execute("ProfessionsFrame:Hide(); ProfessionsFrame:Show(); RUN_TIMERS()")
+assert L.eval(P + "[2] == UIParent"), "still detached next time"
+# Dock puts it back beside the window
+dockbtn.RunScript(dockbtn, "OnClick", "LeftButton")
+assert L.eval("KingMakerDB.ui.docks.profession") is None and L.eval(P + "[2] == ProfessionsFrame") and dockbtn.shown is False
+# a double-click does too (a single click doesn't)
+L.execute("KingMakerDB.ui.docks.profession = { x = 50, y = 600 }"); ns.Place()
+L.execute('KingMakerProfessionPanel:RunScript("OnMouseUp", "LeftButton"); UPTIME = UPTIME + 1; KingMakerProfessionPanel:RunScript("OnMouseUp", "LeftButton")')
+assert L.eval(P + "[2] == UIParent"), "two slow clicks aren't a double-click"
+L.execute('KingMakerProfessionPanel:RunScript("OnMouseUp", "LeftButton")')
+assert L.eval(P + "[2] == ProfessionsFrame") and L.eval("KingMakerDB.ui.docks.profession") is None
+# Settings > General: every panel docked again
+L.execute("KingMakerDB.ui.docks.profession = { x = 50, y = 600 }"); ns.Place()
+KM.RedockAll()
+assert L.eval(P + "[2] == ProfessionsFrame") and not KM.errorShown, last(L)
+L.execute("OTHER:Hide()")
+
 # hides with the window
 L.execute("ProfessionsFrame:Hide()")
 assert L.eval("KingMakerProfessionPanel:IsShown()") is False, "panel hides with the window"
@@ -508,6 +554,17 @@ assert ns.ui.card.pill.text.text == "SKIP"
 rows = list(ns.AllCrafts(2).values())
 assert sorted(r.item for r in rows) == [2851, 2852], [r.item for r in rows]
 assert rows[0].item == 2851 and rows[0].can == 5 and rows[1].can == 0 and rows[1].now is None, (rows[0].can, rows[1].can)
+# 2.20: All crafts is kept between redraws until the bags, the list or prices change (or half a minute passes), and
+# the game's bursts of events redraw once
+assert L.eval("KingMakerTest_ns.AllCrafts(2) == KingMakerTest_ns.AllCrafts(2)")
+L.execute("ALL1 = KingMakerTest_ns.AllCrafts(2); REDRAWS = 0; local real = KingMakerTest_ns.Refresh; KingMakerTest_ns.Refresh = function(...) REDRAWS = REDRAWS + 1; return real(...) end")
+L.execute("FIRE('BAG_UPDATE_DELAYED'); FIRE('TRADE_SKILL_UPDATE'); FIRE('TRADE_SKILL_LIST_UPDATE'); FIRE('BAG_UPDATE_DELAYED')")
+assert L.eval("REDRAWS") == 0, "not yet: merged"
+L.execute("RUN_TIMERS()")
+assert L.eval("REDRAWS") == 1, L.eval("REDRAWS")
+assert L.eval("KingMakerTest_ns.AllCrafts(2) ~= ALL1"), "the bags changed: worked out again"
+L.execute("ALL1 = KingMakerTest_ns.AllCrafts(2); UPTIME = UPTIME + 31")
+assert L.eval("KingMakerTest_ns.AllCrafts(2) ~= ALL1"), "kept half a minute at most"
 L.execute("ProfessionKingDB.tab = 'all'"); ns.Refresh()
 assert not KM.errorShown, last(L)
 L.execute("ProfessionKingDB.tab = 'card'")

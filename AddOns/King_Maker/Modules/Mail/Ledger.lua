@@ -22,27 +22,52 @@ ns.strategyOf = setmetatable({}, { __mode = "k" }) -- entry -> its strategy in t
 
 local function key(e) return e.item or e.name end
 
--- itemKey -> sorted times of purchases, and of sales
+-- itemKey -> sorted times of purchases, and of sales. 2.20: kept until the ledger changes (another entry, a reset),
+-- told by the list, its length and its first and last entries.
+local indexed = {}
 local function index(entries)
+    local n = #entries
+    if indexed.list == entries and indexed.n == n and indexed.first == entries[1] and indexed.last == entries[n] then
+        return indexed.buys, indexed.sales
+    end
     local buys, sales = {}, {}
     for _, e in ipairs(entries) do
         local t = e.k == "buy" and buys or e.k == "sale" and sales or nil
         if t and key(e) then
             t[key(e)] = t[key(e)] or {}
-            table.insert(t[key(e)], e.t)
+            table.insert(t[key(e)], e.t or 0)
         end
     end
+    for _, t in pairs(buys) do table.sort(t) end
+    for _, t in pairs(sales) do table.sort(t) end
+    indexed = { list = entries, n = n, first = entries[1], last = entries[n], buys = buys, sales = sales }
     return buys, sales
 end
 
+-- Whether any of the (sorted) times falls in [from, to]: the first time at or after from, by halving.
 local function anyWithin(times, from, to)
-    for _, t in ipairs(times or {}) do if t >= from and t <= to then return true end end
-    return false
+    if not times or #times == 0 then return false end
+    local lo, hi = 1, #times
+    while lo < hi do
+        local mid = math.floor((lo + hi) / 2)
+        if times[mid] < from then lo = mid + 1 else hi = mid end
+    end
+    local t = times[lo]
+    return t >= from and t <= to
 end
+ns.AnyWithin = anyWithin
 
--- The strategy an entry counts under.
-function ns.EntryStrategy(e, buys, sales)
-    local own, chosen = ns.ItemStrategy(e.item, e.name)
+-- The strategy an entry counts under. strat: a table one Summary shares, so each item's own strategy (your choice,
+-- its type, Farm King) is looked up once per pass rather than once per mail.
+function ns.EntryStrategy(e, buys, sales, strat)
+    local own, chosen
+    local sk = (e.item or "") .. "|" .. (e.name or "")
+    local hit = strat and strat[sk]
+    if hit then own, chosen = hit[1], hit[2]
+    else
+        own, chosen = ns.ItemStrategy(e.item, e.name)
+        if strat then strat[sk] = { own, chosen } end
+    end
     if chosen then return own end
     local k = key(e)
     if e.k == "buy" then
@@ -102,14 +127,14 @@ end
 -- house: nil (every auction house), "neutral" or "faction" (ns.InHouse).
 -- Returns { sales, gross, cut, income, spent, lost, expired, profit, strategies = { row... },
 --           items = { row... }, entries = { entry... } (newest first) }
-function ns.Summary(since, onlyChar, house)
+local function summary(since, onlyChar, house)
     local all = ns.db.entries
     local buys, sales = index(all)
     local total = row({}, "total")
-    local byStrategy, byItem, list = {}, {}, {}
+    local byStrategy, byItem, list, strat = {}, {}, {}, {}
     for _, e in ipairs(all) do
         if (e.t or 0) >= (since or 0) and (not onlyChar or e.c == onlyChar) and ns.InHouse(e, house) then
-            local s = ns.EntryStrategy(e, buys, sales)
+            local s = ns.EntryStrategy(e, buys, sales, strat)
             ns.strategyOf[e] = s -- for the lists; worked out fresh each time, never saved
             add(total, e)
             add(row(byStrategy, s), e)
@@ -133,8 +158,24 @@ function ns.Summary(since, onlyChar, house)
     return total
 end
 
+-- 2.20: the views below are worked out once a frame per set of arguments (KM.Memo): Home, the crown and the page ask
+-- for the same week several times per redraw. A new entry, a reset or a strategy change clears it (ns.LedgerChanged).
+-- Shared results: read them; copy a list before sorting it.
+local function memo(name, fn, n)
+    return function(...)
+        if not KM.Memo then return fn(...) end
+        local a = { ... }
+        local k = { "Mail.", name }
+        for i = 1, n do k[#k + 1] = "|"; k[#k + 1] = tostring(a[i]) end
+        return KM.Memo(table.concat(k), fn, ...)
+    end
+end
+function ns.LedgerChanged() if KM.MemoClear then KM.MemoClear() end end
+
+ns.Summary = memo("Summary", summary, 3)
+
 -- Profit per day for the last n days, oldest first: { { day = "10-11", profit, income } }.
-function ns.Daily(n, onlyChar, house)
+local function daily(n, onlyChar, house)
     local now = ns.Now()
     local today = math.floor(now / 86400)
     local days = {}
@@ -152,6 +193,7 @@ function ns.Daily(n, onlyChar, house)
     end
     return days
 end
+ns.Daily = memo("Daily", daily, 3)
 
 local function market(id)
     if not (id and ScannerKing and ScannerKing.GetMarketPrice) then return nil end
@@ -165,7 +207,7 @@ ns.Market = market
 -- "Still hold" = up to as many as Inventory counts on your characters (onlyChar: that character), newest purchases
 -- first, so stock you had before doesn't count as bought. Without the Inventory module everything counts as held.
 -- An estimate, used when the Profit & Loss module isn't tracking (2.7): then its lots answer instead (fromPnL = true).
-function ns.BoughtWorth(since, onlyChar, house)
+local function boughtWorth(since, onlyChar, house)
     local out = { paid = 0, held = 0, worth = 0, gone = 0, unpriced = 0 }
     local by, order = {}, {}
     for _, e in ipairs(ns.db.entries) do
@@ -212,6 +254,7 @@ function ns.BoughtWorth(since, onlyChar, house)
     end
     return out
 end
+ns.BoughtWorth = memo("BoughtWorth", boughtWorth, 3)
 
 ---------------------------------------------------------------------------
 -- Buyers: who buys from you (and who you buy from)
@@ -222,7 +265,7 @@ end
 --   fav = { item, name, mails, units, gold }, items = { [key] = {...} } } } (most mails first),
 --   mails, gold, unknown = mails with no name on them }.
 ns.REGULAR = 3 -- this many mails or more makes someone a regular
-function ns.Buyers(since, onlyChar, kind, house)
+local function buyers(since, onlyChar, kind, house)
     kind = kind or "sale"
     local s = ns.Summary(since, onlyChar, house)
     local by, out = {}, { rows = {}, mails = 0, gold = 0, unknown = 0 }
@@ -267,6 +310,7 @@ function ns.Buyers(since, onlyChar, kind, house)
     end)
     return out
 end
+ns.Buyers = memo("Buyers", buyers, 4)
 
 -- A buyer's items, best first: { { item, name, mails, units, gold } }.
 function ns.BuyerItems(r)
@@ -293,7 +337,7 @@ end
 --   vsMarket  listEach against the market: 0.25 = asking 25% over it
 --   why       "over" (asking 10%+ over the market), "never" (none sold), "slow" (under half sold), or nil
 --   held      how many you still have (Inventory King)
-function ns.NotSelling(since, onlyChar, house)
+local function notSelling(since, onlyChar, house)
     local s = ns.Summary(since, onlyChar, house)
     local out = {}
     for _, r in ipairs(s.items) do
@@ -322,6 +366,7 @@ function ns.NotSelling(since, onlyChar, house)
     end)
     return out
 end
+ns.NotSelling = memo("NotSelling", notSelling, 3)
 
 ---------------------------------------------------------------------------
 -- For other addons

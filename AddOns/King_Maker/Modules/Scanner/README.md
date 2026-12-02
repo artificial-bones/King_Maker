@@ -145,11 +145,12 @@ newest price wins.
 
 - **Trade Goods and the items other parts of King Maker watch are shared
   automatically.** After a scan your prices go to the guild right away.
-- **Logging in catches you up.** King Maker remembers the newest scan you hold,
-  yours or a guildmate's. When you log in it asks the guild who has a newer one;
+- **Logging in catches you up.** King Maker remembers when the guild last caught
+  you up. When you log in it asks for everything since then (two days at most);
   the guildmate online with the freshest scan answers (only one does) and sends
-  you every price newer than yours in the background, including prices it got
-  from someone else. Each price keeps the name of whoever scanned it. So a
+  you those prices in the background, including prices it got from someone else.
+  Your own scans don't count against this: scan, log off, log back in, and you
+  still get the scans guildmates ran before yours. Each price keeps the name of whoever scanned it. So a
   morning scan reaches people who log in at night, as long as anyone online has
   it. If your scan is the newest, guildmates tell you and it goes to the guild
   once. A chat line says what you got: *Synced 412 newer price(s) from Bob
@@ -166,6 +167,10 @@ newest price wins.
   bind when picked up are skipped. The price lands in the tooltip and the Farm
   Tracker within seconds, as long as someone online has it. Turn it off in
   Settings > Scanner or with `/sk sync loot off`.
+- **So is what you look at.** Hover an item with no price, or one over 6 hours
+  old, and it's asked about the same way. Guildmates' full scans (everything
+  outside Trade Goods) only reach you like this unless they share full scans.
+  Settings > Scanner > *Ask the guild for prices of items I look at*.
 - **Share my full scans** (Settings > Scanner, off by default) passes on every
   item of a full scan too, after the Trade Goods. A whole auction house is about
   290 messages, so it trickles in over a few minutes.

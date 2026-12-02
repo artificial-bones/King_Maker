@@ -19,7 +19,8 @@ local plain = KM.Plain
 
 local lootWin          -- the open loot window (money gained while it's open is its coin)
 local settlingWin      -- the last closed one, until its coin has settled
-local corpses = {}     -- creature GUID -> true: looted this login (a corpse counts once)
+local corpses = {}     -- creature GUID -> GetTime() it was looted this login (a corpse counts once); kept an hour
+local corpsesPrunedAt = 0
 local lastMoney
 local ctx              -- { kind, closedAt }: what you have open
 local quest            -- { at, money } from QUEST_TURNED_IN
@@ -106,7 +107,14 @@ local function onOpen(w)
                 seen[sk] = true
                 if k == "mob" then
                     if src.guid and not corpses[src.guid] then
-                        corpses[src.guid] = true
+                        local now = GetTime()
+                        corpses[src.guid] = now
+                        if now - corpsesPrunedAt > 300 then
+                            corpsesPrunedAt = now
+                            for g, t in pairs(corpses) do
+                                if now - t > 3600 then corpses[g] = nil end -- long despawned
+                            end
+                        end
                         -- without Farm's kill detection, a fresh corpse looted is the kill
                         if not farmKills then ns.Kill(id, src.guid) end
                         ns.Harvest("mob", id)

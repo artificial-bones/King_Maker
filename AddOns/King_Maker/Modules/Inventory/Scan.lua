@@ -58,6 +58,7 @@ end
 local function note(who, place, items)
     local s = stockOf(who)
     s[place], s[place .. "T"] = items, ns.Now()
+    if KM.MemoClear then KM.MemoClear() end      -- counts and worth asked for earlier this frame are stale now
 end
 
 -- This character: class, level, faction, when last seen.
@@ -71,6 +72,7 @@ function ns.NoteChar()
     c.faction = UnitFactionGroup and UnitFactionGroup("player") or c.faction
     c.seen = ns.Now()
     if GetMoney then c.gold, c.goldT = GetMoney(), ns.Now() end
+    if KM.MemoClear then KM.MemoClear() end
     return c
 end
 
@@ -151,6 +153,7 @@ function ns.DropEndedAuctions()
     for _, s in pairs(ns.db.stock) do
         if s.ahT and now - s.ahT > AUCTION_LONGEST and (next(s.ah or {}) or next(s.ahn or {})) then
             s.ah, s.ahn = {}, {}
+            if KM.MemoClear then KM.MemoClear() end
         end
     end
 end
@@ -187,7 +190,7 @@ local function soon(key, fn)
         waiting[key] = nil
         fn()
         ns.DropEndedAuctions()
-        if ns.Snapshot then ns.Snapshot() end
+        if ns.Snapshot then ns.Snapshot(true) end    -- only this character changed: the others' worth is reused
         if ns.Refresh then ns.Refresh() end
         if ns.Fire then ns.Fire(key == "char" and "MONEY" or "STOCK") end
     end)

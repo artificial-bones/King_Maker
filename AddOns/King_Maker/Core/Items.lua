@@ -10,11 +10,42 @@ local _, KM = ...
 --                      nil while the item isn't loaded yet
 --   KM.IsQuestItem(id) a Quest-class item worth nothing (one that sells or has a market price is ordinary loot)
 --   KM.TakeItemWaiting()  true once after any lookup had to wait for item data (Farm redraws on it)
+--   KM.RequestItem(id) (2.20.0) ask the game to load an item, at most once every 60 s per item: every module goes
+--                      through this. Asking again on every redraw for an item that never loads (a deleted item in old
+--                      data) made the game answer each time, and the answer redrew the window: a loop.
+--   KM.Memo(key, fn, ...) (2.20.0) fn(...)'s results, worked out once per frame for this key: a page or the Home
+--                      page asking for the same summary several times in one redraw computes it once.
 
 KM.AH_CUT = 0.95
 
 local cache = {}
 local waiting = false
+
+local asked = {}
+function KM.RequestItem(id)
+    if not id or not (C_Item and C_Item.RequestLoadItemDataByID) then return end
+    local now = GetTime and GetTime() or 0
+    if asked[id] and now - asked[id] < 60 then return end
+    asked[id] = now
+    pcall(C_Item.RequestLoadItemDataByID, id)
+end
+
+-- Results are kept for the frame they were worked out in (GetTime() doesn't change within a frame), so nothing
+-- stale survives past it; each key holds one set of results.
+local memo, memoAt = {}, nil
+function KM.Memo(key, fn, ...)
+    local now = GetTime and GetTime() or 0
+    if memoAt ~= now then wipe(memo); memoAt = now end
+    local hit = memo[key]
+    if hit then return unpack(hit, 1, hit.n) end
+    local out = { n = 0 }
+    local function keep(...) out.n = select("#", ...); for i = 1, out.n do out[i] = (select(i, ...)) end end
+    keep(fn(...))
+    memo[key] = out
+    return unpack(out, 1, out.n)
+end
+-- Forget this frame's results (something changed mid-frame: a saved entry, a setting).
+function KM.MemoClear() wipe(memo) end
 
 function KM.Item(id)
     local c = cache[id]
@@ -33,7 +64,7 @@ function KM.Item(id)
             local ok, _, _, _, _, icon, classID = pcall(inst, id)
             if ok then c.icon, c.class = icon, c.class or classID end
         end
-        if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+        KM.RequestItem(id)
         waiting = true
     end
     if id then cache[id] = c end

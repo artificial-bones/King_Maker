@@ -316,7 +316,10 @@ function ns.ReadMail(i, met)
     if found then
         -- Recorded before the invoice named the buyer: the name goes on that entry.
         local old = recorded[found]
-        if old and (old.who or "") == "" and e.who and e.who ~= "" then old.who = e.who end
+        if old and (old.who or "") == "" and e.who and e.who ~= "" then
+            old.who = e.who
+            if ns.LedgerChanged then ns.LedgerChanged() end
+        end
         return nil
     end
     if legacySeen(kind, variants(e.name or "", name or ""), variants(e.n, n or 1), variants(money, amount),
@@ -335,6 +338,7 @@ function ns.ReadMail(i, met)
     local sent = (daysLeft and daysLeft > 0) and (expiry - MAIL_DAYS * 86400) or now
     e.t = math.floor(math.max(now - MAIL_DAYS * 86400, math.min(now, sent)))
     table.insert(ns.db.entries, e)
+    if ns.LedgerChanged then ns.LedgerChanged() end
 
     if kind == "sale" then
         visit.sale, visit.income = visit.sale + 1, visit.income + (e.g - (e.cut or 0))

@@ -35,11 +35,15 @@ local GATHER_IDS = { [921] = true, [8613] = true, [8617] = true, [8618] = true, 
 local GATHER_NAMES = { ["Pick Pocket"] = true, ["Skinning"] = true, ["Herb Gathering"] = true, ["Mining"] = true }
 
 local pending = {}            -- corpse GUID -> npcID: killed by you, loot not opened yet
+local pendingAt = {}          -- corpse GUID -> GetTime() it went into pending (to forget corpses never looted)
 local emptyKills = {}         -- corpse GUID -> true: counted as a kill with nothing to loot
-local tapDenied = {}          -- creature GUID -> true: tagged by someone else when you saw it
+local tapDenied = {}          -- creature GUID -> GetTime() it was seen tagged by someone else
 local engaged = {}            -- creature GUID -> true: you or your pet were on its threat list
 local lastSight = {}          -- npcID -> GetTime() of the last position note
 local gatherAt = 0
+local TAP_KEEP = 600          -- seconds a "tagged by someone else" note is kept
+local PRUNE_EVERY = 60        -- seconds between clean-ups of the notes above (out of combat)
+local prunedAt = 0
 
 -- Corpses already counted: saved, so a /reload doesn't count one twice.
 local function counted() return ns.db.corpses end
@@ -80,6 +84,7 @@ end
 
 local function notePosition(m, map, x, y)
     if not map then return end
+    if ns.MobChanged then ns.MobChanged(m) end -- its zone (and spots) may change
     m.z[map] = (m.z[map] or 0) + 1
     if not (x and y) or (x == 0 and y == 0) then return end
     local p = string.format("%d:%.3f:%.3f", map, x, y)
@@ -99,8 +104,9 @@ local function see(unit)
     local guid = UnitGUID(unit)
     local id = ns.NpcID(guid)
     if not id then return end
-    if UnitIsTapDenied and UnitIsTapDenied(unit) then tapDenied[guid] = true end
+    if UnitIsTapDenied and UnitIsTapDenied(unit) then tapDenied[guid] = GetTime() end
     local m = mob(id)
+    if ns.MobChanged then ns.MobChanged(m) end -- name, levels, rank: the cached info is redone
     m.name = UnitName(unit) or m.name
     local lvl = UnitLevel(unit)
     if lvl and lvl > 0 then
@@ -139,7 +145,7 @@ end
 local function countKill(guid, id)
     if counted()[guid] then return false end
     counted()[guid] = ns.Now()
-    pending[guid] = nil
+    pending[guid], pendingAt[guid] = nil, nil
     engaged[guid] = nil
     mob(id).k = mob(id).k + 1
     noteRecent(id)
@@ -261,11 +267,36 @@ function ns.OnUnitDead(unit)
     engaged[guid] = nil
     if counted()[guid] or pending[guid] then return end
     if (UnitIsTapDenied and plain(UnitIsTapDenied(unit))) or tapDenied[guid] then return end
-    pending[guid] = id
+    pending[guid], pendingAt[guid] = id, GetTime()
     local m = mob(id)
-    m.name = m.name or UnitName(unit)
+    if not m.name then
+        m.name = UnitName(unit)
+        if ns.MobChanged then ns.MobChanged(m) end
+    end
     C_Timer.After(EMPTY_CHECK, function() checkEmpty(guid, id) end)
 end
+
+-- Session notes that would otherwise pile up over a long session: tags seen long ago, sightings past their gap,
+-- empty kills whose corpse is no longer remembered, corpses never looted, and counted corpses over an hour old.
+local function prune()
+    local now = GetTime()
+    if now - prunedAt < PRUNE_EVERY then return end
+    prunedAt = now
+    for guid, t in pairs(tapDenied) do
+        if type(t) ~= "number" or now - t > TAP_KEEP then tapDenied[guid] = nil end
+    end
+    for id, t in pairs(lastSight) do
+        if now - t >= SIGHT_GAP then lastSight[id] = nil end -- the next sighting notes a position either way
+    end
+    for guid, t in pairs(pendingAt) do
+        if now - t > CORPSE_KEEP then pending[guid], pendingAt[guid] = nil, nil end
+    end
+    ns.PruneCorpses()
+    for guid in pairs(emptyKills) do
+        if not counted()[guid] then emptyKills[guid] = nil end
+    end
+end
+ns.PruneSession = prune
 
 -- Forgets the fights going on now (not ones started after).
 local function forgetEngaged()
@@ -298,6 +329,7 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)
     elseif event == "PLAYER_REGEN_ENABLED" then
         -- Out of combat: give mobs that died out of sight a moment to be seen, then forget the fight.
         C_Timer.After(EMPTY_CHECK * 2, forgetEngaged())
+        pcall(prune)
     elseif event == "PLAYER_TARGET_CHANGED" then
         pcall(see, "target")
         pcall(ns.OnUnitDead, "target")

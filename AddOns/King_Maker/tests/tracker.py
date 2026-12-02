@@ -1090,4 +1090,44 @@ assert L.eval("TrackerKingDB.ui.tab") == "sessions", "Back from the list goes to
 assert not KM.errorShown, last(L)
 print("ZONES OK")
 
+# 2.20.0 performance: the 1 s clock only redraws the HUD's title and rates, a full redraw every 15 s or on a change;
+# unpriced loot waits as one entry per item (old saved lists still value); each session valued once per page redraw
+L, KM, ns = load()
+farm = L.eval("SlashCmdList.KINGMAKERFARM")
+ns.SetHUD(True, True); ns.Start("manual"); L.execute("RUN_TIMERS()")
+hud = L.eval("KingMakerFarmTracker")
+L.execute("ADVANCE(1)"); n = ns.hudDraws; clock = hud.parts.timer
+L.execute("ADVANCE(3)")
+assert ns.hudDraws == n, "the clock doesn't redraw the rows"
+assert hud.parts.timer != clock, "but the title's clock moves"
+ns.Credit("herb", 0, 2447, 2); L.execute("RUN_TIMERS()")
+assert ns.hudDraws == n + 1, "loot redraws it"
+L.execute("ADVANCE(16)"); assert ns.hudDraws == n + 2, "and every 15 s anyway"
+for _ in range(3): ns.Credit("herb", 0, 9998, 1)
+ns.Credit("mine", 0, 9998, 2)
+s = live(L)
+later = [list(e.values()) for e in s.later.values()]
+assert sorted(later) == sorted([[9998, 3, "herb", 0], [9998, 2, "mine", 0]]), later
+assert s["items"][9998].np == 5
+L.execute("TrackerKingDB.live['%s'].later = { { 9998, 1, 'herb', 0 }, { 9998, 2, 'herb', 0 }, { 9998, 2, 'mine', 0 } }" % ME)
+v0 = s.value
+L.execute("ScannerKingDB.prices[9998] = { p = 1000, m = 1000, t = ScannerKing.Now() }")
+ns.ValueLater()
+assert s.later is None and s["items"][9998].np is None, "the old shape still values"
+assert abs((s.value - v0) - 5 * 950) <= 3, (s.value - v0)
+farm("stop")
+rec = L.eval("TrackerKingDB.sessions[#TrackerKingDB.sessions]")
+held = L.eval("""(function(ns, s)
+  local a, b
+  ns.CacheValues(function()
+    a = ns.ValueNow(s)
+    ScannerKingDB.prices[9998].m = 2000
+    b = ns.ValueNow(s)
+  end)
+  return a, b, ns.ValueNow(s)
+end)""")(ns, rec)
+assert held[0] == held[1] and held[2] > held[0], held
+L.execute("TrackerKingDB.ui.revalue = true"); KM.Show("farming"); assert not KM.errorShown, last(L)
+print("PERF OK")
+
 print("tracker: ok")

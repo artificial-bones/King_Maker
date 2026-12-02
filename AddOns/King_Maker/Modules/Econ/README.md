@@ -118,8 +118,8 @@ Favorites keep a point a day forever. Items nobody has listed for 90 days are
 forgotten (**Forget items not seen for**, 30 to 365 days, or never); favorites
 never are.
 
-It all happens by itself at login and after every scan, a little each frame so
-the game doesn't freeze. **Settings > Price History > Compact now** (or
+It all happens by itself, a little each frame so the game doesn't freeze: after a
+scan for the items it saw, and for everything once a day. **Settings > Price History > Compact now** (or
 `/ek compact`) does it straight away, for example after lowering a setting, and
 says how much space it saved. `/ek status` shows how many items and points you
 have and about how much space they take.
@@ -144,8 +144,11 @@ and 7-day trend.
 | Shift-click | Link it in chat |
 
 They're the same favorites as the stars on the Price History page. Close the panel with x; the **Favorites** button
-beside the auction house brings it back. **Settings > Price History** or `/ek panel` turns it on or off. It never buys
+beside the auction house brings it back. **-** folds it down to its title bar (**+** brings it back). **Settings > Price History** or `/ek panel` turns it on or off. It never buys
 anything.
+
+Drag the panel by its background or title to put it anywhere, and it stays there on every visit; **Dock** (or a
+double-click on it) puts it back. Docked, it steps past other addons' panels on the same edge instead of covering them.
 
 ## Tooltips
 

@@ -24,11 +24,20 @@ local ns = KM.Module("Profit")
 -- detail older than keepDays becomes a checkpoint of the lots still open plus monthly totals.
 
 local ORDER = { b = 1, l = 1, m = 1, o = 1, k = 1, r = 2, s = 3, n = 3, u = 3, e = 3, y = 3, d = 4, g = 5 }
-local cache = {}
+local cache = {}      -- pool -> { [id] = replay }; 2.20: another pool's replays go once unused for a while
+local used = {}       -- pool -> GetTime() it was last replayed
 local gen = 0         -- goes up whenever any journal changes: a crafted lot's cost depends on other items' journals
+local IDLE = 60       -- seconds: a pool not asked about for this long (not yours) lets its replays go
 
-function ns.Invalidate(pool, id) gen = gen + 1; if pool and id then cache[pool .. "|" .. id] = nil end end
-function ns.ClearCache() gen = gen + 1; wipe(cache) end
+-- Any journal change also drops this frame's summaries (KM.Memo), so nothing stale is served within the frame.
+function ns.Invalidate(pool, id)
+    gen = gen + 1
+    if pool and id and cache[pool] then cache[pool][id] = nil end
+    if KM.MemoClear then KM.MemoClear() end
+end
+function ns.ClearCache() gen = gen + 1; wipe(cache); wipe(used); if KM.MemoClear then KM.MemoClear() end end
+-- How many replays are kept (tests).
+function ns.CacheSize() local n = 0 for _, c in pairs(cache) do for _ in pairs(c) do n = n + 1 end end return n end
 
 -- Replay order of an event: a trade in is a new lot, a trade out a sale.
 local function orderOf(e)
@@ -154,14 +163,28 @@ local function run(evs, lifo, pool, id)
     return r
 end
 
+-- Lets go of other pools' replays nobody asked for in a while (yours stay: every summary walks them).
+local function trim(now)
+    local mine = ns.MyPool()
+    for pool, at in pairs(used) do
+        if pool ~= mine and now - at > IDLE then cache[pool], used[pool] = nil, nil end
+    end
+end
+
 function ns.Replay(pool, id)
-    local key = pool .. "|" .. id
     local method = ns.db.settings.method
-    local r = cache[key]
+    local now = GetTime and GetTime() or 0
+    if used[pool] ~= now then
+        used[pool] = now
+        trim(now)
+    end
+    local c = cache[pool]
+    if not c then c = {}; cache[pool] = c end
+    local r = c[id]
     if r and r.method == method then return r end
     r = run(ns.Events(pool, id), method == "lifo", pool, id)
     r.method = method
-    cache[key] = r
+    c[id] = r
     return r
 end
 
@@ -644,9 +667,9 @@ function ns.Holding(pool, id, charKey)
         end
     end
     h.avg = h.held > 0 and h.cost / h.held or nil
-    h.owned = ns.Owned and ns.Owned(pool, id) or nil
-    if h.owned then h.untraced = math.max(0, h.owned - h.held) end
     local places = InventoryKing and InventoryKing.GetPlaces and KM.Safe(InventoryKing.GetPlaces, id) or nil
+    h.owned = ns.Owned and ns.Owned(pool, id, places) or nil
+    if h.owned then h.untraced = math.max(0, h.owned - h.held) end
     h.onAH, h.where = 0, {}
     for who, pl in pairs(places or {}) do
         if ns.PoolOf(who) == pool then
@@ -1004,7 +1027,7 @@ local function runJobs()
     if not job then jobRunning = false; return end
     C_Timer.After(0, runJobs)   -- always come back next frame, even if one item's data is bad
     local n = 0
-    while n < BATCH and job.i <= #job.list do
+    while n < (job.batch or BATCH) and job.i <= #job.list do
         pcall(job.fn, job.list[job.i])
         job.i, n = job.i + 1, n + 1
     end
@@ -1013,10 +1036,49 @@ local function runJobs()
         if job.done then pcall(job.done) end
     end
 end
-function ns.Background(list, fn, done)
-    table.insert(jobs, { list = list, fn = fn, done = done, i = 1 })
+-- batch: items per frame (default 150).
+function ns.Background(list, fn, done, batch)
+    table.insert(jobs, { list = list, fn = fn, done = done, i = 1, batch = batch })
     if not jobRunning then jobRunning = true; C_Timer.After(0, runJobs) end
 end
+
+---------------------------------------------------------------------------
+-- 2.20: one frame's views worked out once (KM.Memo). Home, the overview and the tooltip ask for the same summary
+-- several times per redraw; ByItem and Summary share Holdings. Keyed by the arguments and the counting settings;
+-- any journal change clears it (ns.Invalidate). Callers only read what these return.
+---------------------------------------------------------------------------
+
+-- n: how many arguments make the key; poolAt: which one is the pool (nil there means yours, so it keys as yours).
+local function memoize(name, n, poolAt)
+    local raw = ns[name]
+    if not raw or not KM.Memo then return end
+    ns["Raw" .. name] = raw
+    ns[name] = function(...)
+        local args = { ... }
+        local key = { "Profit.", name }
+        for i = 1, n do
+            local a = args[i]
+            if type(a) == "table" then return raw(...) end        -- a filter set: worked out every time
+            if i == poolAt and a == nil then a = ns.MyPool() end
+            key[#key + 1] = "|"
+            key[#key + 1] = tostring(a)
+        end
+        local st = ns.db and ns.db.settings
+        key[#key + 1] = "|" .. tostring(st and st.basis) .. tostring(st and st.method)
+        return KM.Memo(table.concat(key), raw, ...)
+    end
+end
+memoize("ItemIDs", 1)
+memoize("Summary", 3, 3)
+memoize("Trades", 3, 3)
+memoize("Buys", 3, 3)
+memoize("NotSold", 3, 3)
+memoize("Holding", 3)
+memoize("Holdings", 3, 1)
+memoize("Daily", 4, 3)
+memoize("Sources", 3, 3)
+memoize("ByItem", 3, 3)
+memoize("BoughtHeld", 2)
 
 ---------------------------------------------------------------------------
 -- Words: /pnl status, /pnl item

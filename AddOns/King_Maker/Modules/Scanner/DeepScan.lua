@@ -29,11 +29,13 @@ local INFO_PASSES = 10        -- times to go back for auctions whose item info h
 local INFO_WAIT = 1           -- seconds between those passes
 local PAGE_TIMEOUT = 15       -- seconds without a new browse page before giving up
 local BATCH = 2000            -- auctions read per frame, so the game doesn't freeze
+local SUMMARY_BATCH = 400     -- items whose market price is worked out per frame once every auction is read
 
 local running, method, run, pages = false, nil, 0, 0
 local startBrowse
 local auctions = {}           -- itemID -> { { unit price, count }, ..., sellers = { [name] = true } }
-local results = {}
+local results = {}            -- the running scan's items; handed to SCAN_RESULTS at the end, then let go
+local browseRead, browseItems = 0, 0 -- browse results read so far (the list only grows, page by page), items in them
 
 function ns.DeepRunning() return running end
 
@@ -118,10 +120,20 @@ local function finish()
     local book = ns.Book() -- faction, or the neutral auction house's own list
     local watched = {}
     for _, id in ipairs(ns.WatchedItems()) do watched[id] = true end
+    local prices = book.prices
     for id, r in pairs(results) do
-        book.prices[id] = { p = r.p, m = r.m, q = r.q, n = r.n, t = now, d = (not isShared(id, watched)) or nil }
+        local d = (not isShared(id, watched)) or nil
+        local pr = prices[id]
+        if pr then
+            -- rewritten in place: a whole auction house of new tables is a lot of garbage
+            wipe(pr)
+            pr.p, pr.m, pr.q, pr.n, pr.t, pr.d = r.p, r.m, r.q, r.n, now, d
+        else
+            prices[id] = { p = r.p, m = r.m, q = r.q, n = r.n, t = now, d = d }
+        end
         found = found + 1
     end
+    ns.PricesChanged()
     book.lastScan, book.lastDeep = now, now
     resetButton()
     local summary = "Deep Scan done: " .. found .. " items priced" .. (ns.house == "neutral" and " at the neutral auction house" or "")
@@ -129,10 +141,13 @@ local function finish()
     KM.Print(ns, summary)
     ns.Fire("SCAN_PROGRESS", "Deep Scan done: " .. found .. " items")
     if ns.DeepWindowDone then ns.DeepWindowDone(summary, true) end
-    ns.FireResults(results, "deep", method)
+    -- The listings (every auction's price and count) are only for SCAN_RESULTS: let them go once it has them.
+    local done = results
+    results = {}
+    ns.FireResults(done, "deep", method)
     ns.Fire("SCAN_FINISHED", found)
     ns.Fire("PRICES_UPDATED", ns.house)
-    ns.ShareAfterScan()
+    C_Timer.After(0, ns.ShareAfterScan) -- a frame of its own: it reads every price
 end
 
 local function stop(reason)
@@ -149,21 +164,44 @@ ns.StopDeep = stop
 -- 1. Every auction at once
 ---------------------------------------------------------------------------
 
+local function cheaper(a, b) return a[1] < b[1] end
+
+local function summarizeOne(id, list)
+    table.sort(list, cheaper)
+    local q, sellers = 0, 0
+    for _, l in ipairs(list) do q = q + l[2] end
+    for _ in pairs(list.sellers) do sellers = sellers + 1 end
+    list.sellers = nil -- what's left is the plain list of listings
+    results[id] = { p = math.floor(list[1][1] + 0.5), m = ns.MarketValue(list), q = q, n = #list,
+                    s = sellers > 0 and sellers or nil, l = list }
+end
+
+-- Every item's market price, SUMMARY_BATCH items a frame (a whole auction house in one frame froze the game).
 local function summarize()
     results = {}
-    for id, list in pairs(auctions) do
-        table.sort(list, function(a, b) return a[1] < b[1] end)
-        local q, sellers = 0, 0
-        for _, l in ipairs(list) do q = q + l[2] end
-        for _ in pairs(list.sellers) do sellers = sellers + 1 end
-        local plain = {}
-        for i, l in ipairs(list) do plain[i] = l end
-        results[id] = { p = math.floor(list[1][1] + 0.5), m = ns.MarketValue(list), q = q, n = #list,
-                        s = sellers > 0 and sellers or nil, l = plain }
+    method = "summarizing" -- everything has been read: the auction house may close now
+    local ids = {}
+    for id in pairs(auctions) do ids[#ids + 1] = id end
+    local i, myRun = 1, run
+    local function step()
+        if not running or run ~= myRun then return end
+        local last = math.min(i + SUMMARY_BATCH - 1, #ids)
+        for k = i, last do
+            local id = ids[k]
+            summarizeOne(id, auctions[id])
+            auctions[id] = nil
+        end
+        i = last + 1
+        if i <= #ids then
+            show("Working out prices: " .. math.floor((i - 1) / #ids * 100) .. "%", (i - 1) / #ids)
+            C_Timer.After(0, step)
+        else
+            auctions = {}
+            method = "replicate"
+            finish()
+        end
     end
-    auctions = {}
-    method = "replicate"
-    finish()
+    C_Timer.After(0, step)
 end
 
 -- Reads auctions from..to (or the indexes in list). The game sends an auction before
@@ -257,27 +295,32 @@ end
 
 local function readBrowse()
     local ok, list = pcall(C_AuctionHouse.GetBrowseResults)
-    if ok and list then
-        -- The list holds every page so far; an item can show up once per item level or suffix.
-        results = {}
-        for _, r in ipairs(list) do
-            local id = r.itemKey and r.itemKey.itemID
-            if id and r.minPrice and r.minPrice > 0 then
-                local e = results[id]
-                -- Lowest price only: browsing doesn't show the listings a market price needs.
-                if not e then
-                    results[id] = { p = r.minPrice, q = r.totalQuantity or 0 }
-                else
-                    e.p = math.min(e.p, r.minPrice)
-                    e.q = e.q + (r.totalQuantity or 0)
-                end
+    if not (ok and list) then list = nil end
+    -- The list holds every page so far, each new page added at its end (the game's own browse frame appends
+    -- AUCTION_HOUSE_BROWSE_RESULTS_ADDED's rows the same way), so only the rows after those already read are new.
+    -- An item can show up once per item level or suffix.
+    local total = list and #list or 0
+    if total < browseRead then results, browseRead, browseItems = {}, 0, 0 end -- the list started over: read it all
+    -- Nothing new: the same page announced twice (UPDATED and ADDED); its request for more already went.
+    if list and pages > 0 and total == browseRead then return end
+    for i = browseRead + 1, total do
+        local r = list[i]
+        local id = r.itemKey and r.itemKey.itemID
+        if id and r.minPrice and r.minPrice > 0 then
+            local e = results[id]
+            -- Lowest price only: browsing doesn't show the listings a market price needs.
+            if not e then
+                results[id] = { p = r.minPrice, q = r.totalQuantity or 0 }
+                browseItems = browseItems + 1
+            else
+                e.p = math.min(e.p, r.minPrice)
+                e.q = e.q + (r.totalQuantity or 0)
             end
         end
     end
+    browseRead = total
     pages = pages + 1
-    local n = 0
-    for _ in pairs(results) do n = n + 1 end
-    show("Browsing: " .. n .. " items", nil)
+    show("Browsing: " .. browseItems .. " items", nil)
     if C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() then
         if C_AuctionHouse.RequestMoreBrowseResults then C_AuctionHouse.RequestMoreBrowseResults() end
         return
@@ -293,6 +336,7 @@ startBrowse = function()
     end
     if not C_AuctionHouse.SendBrowseQuery then return stop("Deep Scan couldn't search the auction house.") end
     method, pages, results = "browse", 0, {}
+    browseRead, browseItems = 0, 0
     run = run + 1
     show("Browsing every category...", nil)
     local query = { searchString = "", sorts = sorts(), filters = {}, itemClassFilters = {} }
@@ -474,7 +518,8 @@ end
 f:SetScript("OnEvent", function(_, event)
     if not running then return end
     if event == "AUCTION_HOUSE_CLOSED" then
-        stop("Deep Scan stopped because the auction house closed.")
+        -- (working out prices, everything has been read: closing doesn't matter then)
+        if method ~= "summarizing" then stop("Deep Scan stopped because the auction house closed.") end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         if method == "replicate" then
             method = "replicate-reading"

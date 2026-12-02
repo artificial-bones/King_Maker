@@ -124,7 +124,19 @@ function ns.ReadGroup()
         retried = true
         C_Timer.After(1, function() retried = false; KM.Safe(ns.ReadGroup) end)
     end
-    if KM.RefreshBadges then KM.RefreshBadges() end
+    ns.BadgesSoon()
+end
+
+-- 2.20: a raid's roster changes come in bursts; the sidebar badges (every page's) are redrawn once per BADGE_DELAY.
+ns.BADGE_DELAY = 0.3
+local badgesSoon = false
+function ns.BadgesSoon()
+    if badgesSoon or not KM.RefreshBadges then return end
+    badgesSoon = true
+    C_Timer.After(ns.BADGE_DELAY, function()
+        badgesSoon = false
+        if KM.RefreshBadges then KM.RefreshBadges() end
+    end)
 end
 
 -- Listed players in your group right now (the sidebar badge).

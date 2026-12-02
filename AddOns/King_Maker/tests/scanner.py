@@ -190,9 +190,11 @@ assert "of 2" in foot and "(6 in all)" in foot, foot
 assert L.eval("REQUESTED") == 999 or L.eval("ScannerKingDB.items[268415].cat") == "Miscellaneous"
 # search filters, within the category, then across All
 c.search.SetText(c.search, "bar"); c.search.RunScript(c.search, "OnTextChanged", True)
+assert len(ns.PriceList()) == 2, "2.20.0: the list follows the search a moment after the last keystroke"
+L.execute("RUN_TIMERS()")
 assert [e.id for e in ns.PriceList().values()] == [2840]
 all_ = [b for b in c.catButtons.values() if b.cat == "All"][0]; all_.Click(all_)
-c.search.SetText(c.search, "copper"); c.search.RunScript(c.search, "OnTextChanged", True)
+c.search.SetText(c.search, "copper"); c.search.RunScript(c.search, "OnTextChanged", True); L.execute("RUN_TIMERS()")
 assert sorted(e.id for e in ns.PriceList().values()) == [2770, 2840]
 # a header click sorts by that column
 h = c.table.headers.name
@@ -200,8 +202,14 @@ h.RunScript(h, "OnClick")
 assert [e.name for e in ns.PriceList().values()] == ["Copper Bar", "Copper Ore"] and c.table.sortKey == "name"
 h.RunScript(h, "OnClick")
 assert [e.name for e in ns.PriceList().values()] == ["Copper Ore", "Copper Bar"]
-c.search.SetText(c.search, ""); c.search.RunScript(c.search, "OnTextChanged", True)
+c.search.SetText(c.search, ""); c.search.RunScript(c.search, "OnTextChanged", True); L.execute("RUN_TIMERS()")
 assert len(ns.PriceList()) == 6
+# 2.20.0: a redraw with nothing changed refills the rows without building the list again; new prices build it once
+b0 = ns.listBuilds
+KM.Refresh(); KM.Refresh()
+assert ns.listBuilds == b0, (b0, ns.listBuilds)
+ns.Fire("PRICES_UPDATED")
+assert ns.listBuilds == b0 + 1 and len(ns.PriceList()) == 6
 # the toolbar has one Scan: it works at the auction house, and its tooltip says what a click does
 assert c.scan.enabled2 and c.scan.label.text == "Quick scan" and c.mat is None and c.deep is None and c.market is None
 assert any("quick scan of Trade Goods" in x for x in hover(L, c.scan))
@@ -395,13 +403,43 @@ assert any("Synced 1 newer price(s) from Gus (Ann's scan" in o for o in outputs(
 mine = L.eval("{ { id = 2589, p = 1, t = %d } }" % (newer + 1))
 L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "%s", "WHISPER", "Gus-Realm"); RUN_TIMERS()' % list(ns.PackPrices(mine, "Y" + me + ":").values())[0])
 assert price(2589) == 120
+# 2.20.0: a catch-up whispered in batches: Price History hears every batch (GUILD_PRICES), the pages redraw
+# (PRICES_UPDATED) at most every 30 s, and once more when the "S" says it's complete
+L.execute("""
+UPTIME = UPTIME + 100
+PU, GPN, LATER = 0, 0, {}
+REAL_AFTER = C_Timer.After
+C_Timer.After = function(d, fn) if d and d >= 20 then LATER[#LATER + 1] = fn else REAL_AFTER(d, fn) end end
+ScannerKing.RegisterCallback('pu', function(e) if e == 'PRICES_UPDATED' then PU = PU + 1 elseif e == 'GUILD_PRICES' then GPN = GPN + 1 end end)
+""")
+for i, item in enumerate((7101, 7102, 7103)):
+    batch = list(ns.PackPrices(L.eval("{ { id = %d, p = 10, t = %d } }" % (item, newer - 60)), "YAnn:").values())[0]
+    L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "%s", "WHISPER", "Gus-Realm"); RUN_TIMERS()' % batch)
+assert L.eval("GPN") == 3 and L.eval("PU") == 1 and len(L.eval("LATER")) == 1, (L.eval("GPN"), L.eval("PU"), len(L.eval("LATER")))
+batch = list(ns.PackPrices(L.eval("{ { id = 7104, p = 10, t = %d } }" % (newer - 60)), "YAnn:").values())[0]
+L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "%s", "WHISPER", "Gus-Realm")' % batch)
+L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "S%sAnn", "WHISPER", "Gus-Realm")' % P(newer))
+assert L.eval("GPN") == 4 and L.eval("PU") == 2, "the end of the catch-up shows straight away"
+L.execute("for _, fn in ipairs(LATER) do fn() end; RUN_TIMERS()")
+assert L.eval("PU") == 2, "the redraw that was waiting isn't needed any more"
+L.execute("C_Timer.After = REAL_AFTER; ScannerKing.UnregisterCallback('pu')")
+assert price(7103) == 10 and L.eval("ScannerKingDB.prices[7104].from") == "Ann"
 # now Hal logs in behind: we pass on Ann's scan; and our own login question carries the new stamp
 L.execute('SENT = {}; FIRE("CHAT_MSG_ADDON", "ScannerKing1", "Q%s", "GUILD", "Hal-Realm"); RUN_TIMERS()' % P(ours))
 wh = [m.text for m in sent_list(L) if m.target == "Hal-Realm"]
 assert any(t.startswith("YAnn:") for t in wh) and wh[-1] == "S" + P(newer) + "Ann", wh
 assert not any(t.startswith("Z") for t in wh), "only what's newer than Hal's scan"
 L.execute("SENT = {}"); sk("sync pull"); L.execute("RUN_TIMERS()")
-assert sent_list(L)[0].text == "Q" + P(newer)
+assert sent_list(L)[0].text == "Q" + P(newer) + P(newer), "since Gus caught us up, and the newest scan we hold"
+# 2.20.0: our own scan moves the stamp, not when we were caught up: the question still asks for everything since then
+L.execute("ScannerKingDB.sync.stamp = { t = %d, by = '%s' }" % (newer + 500, me))
+L.execute("SENT = {}"); sk("sync pull"); L.execute("RUN_TIMERS()")
+assert sent_list(L)[0].text == "Q" + P(newer) + P(newer + 500)
+L.execute("ScannerKingDB.sync.stamp = { t = %d, by = 'Ann' }" % newer)
+# a guildmate owed our prices who also holds a newer scan: we catch them up and tell them theirs is newer
+L.execute('SENT = {}; FIRE("CHAT_MSG_ADDON", "ScannerKing1", "Q%s%s", "GUILD", "Lou-Realm"); RUN_TIMERS()' % (P(ours), P(newer + 900)))
+lou = [m.text for m in sent_list(L) if m.target == "Lou-Realm"]
+assert any(t.startswith("YAnn:") for t in lou) and "N" + P(newer) in lou, lou
 # guildmates behind us (N): one broadcast to the guild, however many say so
 L.execute('SENT = {}; FIRE("CHAT_MSG_ADDON", "ScannerKing1", "N%s", "WHISPER", "Ivy-Realm")' % P(ours))
 L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "N%s", "WHISPER", "Jon-Realm"); RUN_TIMERS()' % P(ours))
@@ -451,6 +489,15 @@ L.execute("SENT = {}; SELF_LOOT_LINE(7777); RUN_TIMERS()"); assert requested(L) 
 sk("sync loot off"); assert L.eval("ScannerKingDB.sync.loot") is False
 L.execute("SENT = {}; ITEMS[7782] = { name = 'Blue Cloak', quality = 3 }; SELF_LOOT_LINE(7782); RUN_TIMERS()"); assert requested(L) == []
 sk("sync loot on"); assert L.eval("ScannerKingDB.sync.loot") is True
+# 2.20.0: an item you look at with no price (or an old one) is asked about the same way; a fresh price isn't
+assert L.eval("ScannerKingDB.sync.hover") is True, "on by default"
+L.execute("SENT = {}; ITEMS[7790] = { name = 'Gray Helm', quality = 2 }")
+tiplines(7790); tiplines(7790); tiplines(2589)
+L.execute("RUN_TIMERS()")
+assert requested(L) == [7790], requested(L)
+L.execute("ScannerKingDB.sync.hover = false; SENT = {}; ITEMS[7791] = { name = 'Red Helm', quality = 2 }")
+tiplines(7791); L.execute("RUN_TIMERS()"); assert requested(L) == []
+L.execute("ScannerKingDB.sync.hover = true")
 # answering: we pass on a guildmate's price we hold (Ann's), under her name; never back to the one who scanned it
 req = "R" + ns.PackNumber(5555)
 L.execute('SENT = {}; FIRE("CHAT_MSG_ADDON", "ScannerKing1", "%s", "GUILD", "Lou-Realm"); RUN_TIMERS()' % req)
@@ -705,6 +752,25 @@ assert "lowest prices only" in L4.eval("OUTPUT[#OUTPUT]"), L4.eval("OUTPUT[#OUTP
 assert L4.eval("REPLICATED") == 1 and L4.eval("#BROWSED.itemClassFilters") == 0 and L4.eval("GOT.method") == "browse"
 pr = L4.eval("ScannerKingDB.prices"); assert pr[2589].p == 90 and pr[2589].q == 35 and pr[9999].p == 4000
 assert pr[9999].m is None and not SK4.GetMarketPrice(9999)[3]  # browsing only gives the lowest price
+# 2.20.0: a page announced twice (UPDATED and ADDED) is read once and asks for more once; only new rows are read
+L4.execute("""
+MORE = 0
+C_AuctionHouse.SendBrowseQuery = function(q)
+  RESULTS = { { itemKey = { itemID = 2589 }, minPrice = 90, totalQuantity = 30 },
+              { itemKey = { itemID = 2589, itemLevel = 2 }, minPrice = 95, totalQuantity = 5 },
+              { itemKey = { itemID = 9999 }, minPrice = 4000, totalQuantity = 2 } }
+  SHOWN = 2
+  C_Timer.After(0.1, function() FIRE("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"); FIRE("AUCTION_HOUSE_BROWSE_RESULTS_ADDED") end)
+end
+C_AuctionHouse.RequestMoreBrowseResults = function()
+  MORE = MORE + 1
+  C_Timer.After(0.1, function() SHOWN = SHOWN + 2; FIRE("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"); FIRE("AUCTION_HOUSE_BROWSE_RESULTS_ADDED") end)
+end
+""")
+SK4.DeepScan(); L4.execute("RUN_TIMERS()")
+assert L4.eval("MORE") == 1 and L4.eval("GOT.method") == "browse", L4.eval("MORE")
+pr = L4.eval("ScannerKingDB.prices"); assert pr[2589].q == 35 and pr[2589].p == 90 and pr[9999].q == 2
+assert L4.eval("GOT.res[2589].q") == 35
 print("DEEP BROWSE OK")
 
 # Regular scans report what they priced too
@@ -743,6 +809,22 @@ sk4("deep"); L4.execute("RUN_TIMERS()")
 assert L4.eval("REPLICATED") == 1 and L4.eval("GOT.method") == "browse"
 assert not KM4.errorShown, L4.eval("OUTPUT[#OUTPUT]")
 print("SCAN RESULTS OK")
+
+# 2.20.0: the end of a full scan is spread over frames: every item's market price, a batch of items per frame
+L4.execute("""
+ScannerKingDB.lastReplicate = nil; AH_OPEN = true; GOT = {}; STEPS = {}
+AUCTIONS = {}
+for i = 1, 900 do AUCTIONS[i] = { 20000 + i, 2, 200 + i, "S" .. (i % 5) } end
+C_AuctionHouse.ReplicateItems = function() C_Timer.After(1, function() FIRE("REPLICATE_ITEM_LIST_UPDATE") end) end
+ScannerKing.RegisterCallback("steps", function(e, text) if e == "SCAN_PROGRESS" and text:find("Working out prices") then STEPS[#STEPS + 1] = text end end)
+""")
+SK4.DeepScan(); L4.execute("RUN_TIMERS()")
+steps = list(L4.eval("STEPS").values())
+assert len(steps) == 2 and steps[0] == "Working out prices: 44%", steps
+assert L4.eval("GOT.method") == "replicate" and L4.eval("GOT.res[20900].p") == 550 and L4.eval("GOT.res[20900].l[1][2]") == 2
+assert L4.eval("GOT.res[20900].l.sellers") is None and L4.eval("ScannerKingDB.prices[20001].m") == 101
+L4.execute('ScannerKing.UnregisterCallback("steps")')
+print("FULL SCAN FRAMES OK")
 
 # /sk status and help
 L4.eval("SlashCmdList.SCANNERKING")("status")

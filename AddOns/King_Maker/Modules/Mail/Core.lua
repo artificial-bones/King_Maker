@@ -146,6 +146,7 @@ function ns.SetStrategy(id, name, strategy)
     if not key then return end
     ns.db.strategy[key] = strategy
     if name and id then ns.db.strategy[name] = nil end
+    if ns.LedgerChanged then ns.LedgerChanged() end
     if strategy then
         local known = false
         for _, s in ipairs(ns.Strategies()) do if s == strategy then known = true end end
@@ -249,6 +250,7 @@ end
 -- Clears the whole ledger (/mlk reset yes, or the button in Settings). Strategies you chose stay.
 function ns.Reset()
     wipe(ns.db.entries); wipe(ns.db.seen); wipe(ns.db.posts)
+    if ns.LedgerChanged then ns.LedgerChanged() end
     KM.Print(ns, "Ledger cleared.")
     ns.Fire("RESET")
     if ns.Refresh then ns.Refresh() end

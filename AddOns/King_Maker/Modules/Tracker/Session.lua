@@ -23,7 +23,9 @@ local PRE_WINDOW = 300           -- auto-start: actions within 5 minutes
 local RELOAD_GAP = 180           -- a /reload or quick relog keeps a running session running
 
 local since, bank, lastAct, zoneAt   -- memory: when the clock last started, s.act then, last activity, zone clock
-local killed = {}                    -- creature GUID -> true: counted this login (Farm and the loot fallback)
+local killed = {}                    -- creature GUID -> GetTime() it was counted this login (Farm and the loot fallback)
+local KILLED_KEEP = 3600             -- seconds a counted kill is remembered (its corpse is long gone by then)
+local killedPrunedAt = 0
 local lastDeath = 0
 
 local function newPre() return { entries = {}, actions = {}, seen = {} } end
@@ -224,8 +226,18 @@ function ns.AddItem(s, kind, id, item, qty, unit, from)
     if unpriced(item, unit, from) then
         -- valued when its info loads (GET_ITEM_INFO_RECEIVED) or a scan prices it (PRICES_UPDATED)
         it.np = (it.np or 0) + qty
+        -- one entry per item, kind and mob ({ item, qty, kind, id }, the shape saved before 2.20.0, when every loot
+        -- added its own): a long session's unpriced loot no longer grows the list valued on every item-info event
         s.later = s.later or {}
-        table.insert(s.later, { item, qty, kind, id })
+        local merged = false
+        for _, e in ipairs(s.later) do
+            if e[1] == item and e[3] == kind and e[4] == id then
+                e[2] = e[2] + qty
+                merged = true
+                break
+            end
+        end
+        if not merged then table.insert(s.later, { item, qty, kind, id }) end
     else
         addValue(s, kind, id, item, (unit or 0) * qty)
     end
@@ -529,7 +541,14 @@ function ns.Kill(npc, guid)
     guid = KM.Plain(guid)
     if guid then
         if killed[guid] then return end
-        killed[guid] = true
+        local now = GetTime()
+        killed[guid] = now
+        if now - killedPrunedAt > 300 then
+            killedPrunedAt = now
+            for g, t in pairs(killed) do
+                if now - t > KILLED_KEEP then killed[g] = nil end
+            end
+        end
     end
     npc = tonumber(npc) or 0
     ns.Act(guid, "mob")
@@ -539,7 +558,7 @@ function ns.Kill(npc, guid)
     ns.Changed()
 end
 
-function ns.Killed(guid) return guid ~= nil and killed[guid] == true end
+function ns.Killed(guid) return guid ~= nil and killed[guid] ~= nil end
 
 -- Money that isn't loot: vendor, repairs, mail, AH, trade, flights, training, bank, quest gold, other.
 function ns.Cash(kind, copper)
@@ -574,9 +593,15 @@ function ns.ValueLater()
     local s = ns.Live()
     if not s or not s.later then return end
     local changed = false
+    local units = {} -- item -> { unit, from }: each item's value looked up once (an old list can repeat items)
     for i = #s.later, 1, -1 do
         local e = s.later[i]
-        local unit, from = KM.ItemValue(e[1])
+        local u = units[e[1]]
+        if not u then
+            u = { KM.ItemValue(e[1]) }
+            units[e[1]] = u
+        end
+        local unit, from = u[1], u[2]
         if not unpriced(e[1], unit, from) then
             local it = s.items[e[1]]
             if it and it.np then it.np = it.np - e[2]; if it.np <= 0 then it.np = nil end end
@@ -810,8 +835,32 @@ function ns.Classify(s)
     return "mixed", "Mixed", per
 end
 
--- What the session's loot is worth at today's prices (a view; never saved).
+-- What the session's loot is worth at today's prices (a view; never saved). While a page redraws (ns.CacheValues)
+-- each session is valued once, though the tiles, the chart and the rows all ask (Prices: Today).
+local valueCache
+local valueNow
 function ns.ValueNow(s)
+    if valueCache then
+        local v = valueCache[s]
+        if not v then
+            v = valueNow(s)
+            valueCache[s] = v
+        end
+        return v
+    end
+    return valueNow(s)
+end
+
+-- Runs fn(...) with ValueNow's results kept until it returns.
+function ns.CacheValues(fn, ...)
+    if valueCache then return fn(...) end
+    valueCache = {}
+    local ok, err = pcall(fn, ...)
+    valueCache = nil
+    if not ok then error(err, 0) end
+end
+
+valueNow = function(s)
     local v = s.coin or 0
     if s.compact then
         for id, it in pairs(s.items or {}) do v = v + (it.q or 0) * (KM.ItemValue(id) or 0) end

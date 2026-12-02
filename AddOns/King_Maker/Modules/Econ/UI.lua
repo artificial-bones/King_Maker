@@ -52,6 +52,26 @@ end
 
 local function searchText() return search and search:GetText() and search:GetText():lower() or "" end
 
+-- 2.20.0: the list is built again only when something it's made from changes (ns.rev: points, numbers, favorites,
+-- names; the tab, search and sort; the minute, for Deals' "priced in the last 2 days"); otherwise the rows refill.
+-- Opening the page always builds it afresh.
+local listKey, sideKey, sideCache, trackedKey, trackedN
+
+local function listKeyNow()
+    return table.concat({ ns.rev, ns.setRev, tab, tostring(sub), searchText(), tostring(tbl.sortKey), tostring(tbl.sortDesc),
+        warming and 1 or 0, math.floor(ns.Now() / 60) }, "\1")
+end
+
+-- How many items have history (the footer and the crown's tooltip ask often).
+local function tracked()
+    if trackedKey ~= ns.setRev or not trackedN then
+        trackedN = 0
+        for _ in pairs(ns.db.items) do trackedN = trackedN + 1 end
+        trackedKey = ns.setRev
+    end
+    return trackedN
+end
+
 local function build()
     wipe(list)
     local text = searchText()
@@ -69,7 +89,7 @@ local function build()
         for _, id in ipairs(missing) do ns.Stats(id) end
     elseif not warming then
         warming = true
-        ns.Background(missing, function(id) ns.Stats(id) end, function() warming = false; ns.Refresh() end)
+        ns.Background(missing, function(id) ns.Stats(id) end, function() warming = false; ns.Changed(); ns.Refresh() end)
     end
     local stats = function(id) return (ns.CachedStats(id)) end
     for id in pairs(candidates) do
@@ -102,6 +122,9 @@ function ns.CurrentList() return list end
 ---------------------------------------------------------------------------
 
 local function sideEntries()
+    -- the categories and their counts change only when items come or go
+    local key = ns.setRev .. ":" .. tostring(tab)
+    if sideCache and sideKey == key then return sideCache end
     local entries = {
         { key = "fav", label = "|T" .. ns.STAR .. ":14|t Favorites" },
         { key = "deals", label = "Deals" },
@@ -132,6 +155,7 @@ local function sideEntries()
             end
         end
     end
+    sideCache, sideKey = entries, key
     return entries
 end
 
@@ -217,16 +241,18 @@ local function fillRow(r, e, cells)
 end
 
 local function footerText()
-    local tracked = 0
-    for _ in pairs(ns.db.items) do tracked = tracked + 1 end
     local shownN = math.min(#list, tbl.visible or #list)
     footer:SetText((warming and (UI.Hex(C.warn) .. "Working out trends...|r  ") or "")
         .. (#list > 0 and ((tbl.offset + 1) .. "-" .. (tbl.offset + shownN) .. " of " .. #list .. ".  ") or "")
-        .. tracked .. " items tracked.  Last full scan: " .. ns.Age(ns.db.lastDeep) .. ".")
+        .. tracked() .. " items tracked.  Last full scan: " .. ns.Age(ns.db.lastDeep) .. ".")
 end
 
 local function refreshList()
-    build()
+    if listKey ~= listKeyNow() then
+        build()
+        listKey = listKeyNow() -- (after: names and numbers worked out while building count as seen)
+        ns.listBuilds = (ns.listBuilds or 0) + 1 -- (tests)
+    end
     tbl.emptyText = emptyText()
     tbl:SetRows(list, fillRow)
 end
@@ -239,6 +265,7 @@ local function refresh()
     if not ns.db or not page then return end
     if reopened then
         reopened = false
+        listKey, sideKey, trackedKey = nil, nil, nil
         -- Favorites first; with none yet, every item.
         if tab == "fav" and not next(ns.db.fav) and next(ns.db.items) then tab = "all"; tbl:SetSort("market", true) end
     end
@@ -436,9 +463,7 @@ KM.RegisterQuickAction({ id = "econ-history", label = "Price History", order = 1
 
 KM.RegisterTooltip(function(tt)
     if not ns.db then return end
-    local n = 0
-    for _ in pairs(ns.db.items) do n = n + 1 end
-    tt:AddLine(KM.Commas(n) .. " items with price history.", 1, 1, 1)
+    tt:AddLine(KM.Commas(tracked()) .. " items with price history.", 1, 1, 1)
 end)
 
 local function days(n) return n == 1 and "1 day" or (n .. " days") end
@@ -464,7 +489,7 @@ KM.RegisterSettings({ id = "econ", label = "Price History", order = 11, rows = f
             .. "and one per 4 weeks after a year. The 30-day numbers read these. Favorites keep a point a day forever."),
         keepRow("forget", "Forget items not seen for", 30, "Items nobody has listed for this long leave Price History. Favorites never do.",
             function(n) return n == 0 and "never" or days(n) end),
-        { type = "button", label = "Compact now", tip = "Roll up old history and forget long-gone items now, with the settings above. It also happens by itself after every scan and at login. Also /ek compact.",
+        { type = "button", label = "Compact now", tip = "Roll up old history and forget long-gone items now, with the settings above. It also happens by itself: for the items each scan sees, and for everything once a day. Also /ek compact.",
           func = function() ns.CompactNow() end },
         { type = "text", label = ns.db and table.concat(ns.StatusLines(), "\n") or "" },
         { type = "header", label = "Commands" },

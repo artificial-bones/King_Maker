@@ -17,7 +17,7 @@ function PIN(name) for _, f in ipairs(FRAMES) do if f.node and f.node.n == name 
 
 
 def load(only=("Scanner", "Gather", "Tracker"), **kw):
-    L, KM = fresh(only=list(only), extra=EXTRA, **kw)
+    L, KM = fresh(only=list(only), extra=EXTRA + kw.pop("extra", ""), **kw)
     return L, KM, KM.mods.Gather
 
 
@@ -477,5 +477,56 @@ old = L4.eval("TrackerKingDB.sessions[1]")
 assert old.legacy is True and old.src.herb.i[2447] == 7 and old.act == 60 and old.name.startswith("Carried over"), old.act
 led4 = L4.eval("KingMakerFarmTracker"); assert led4.shown and led4.points[1][1] == "TOP"
 print("STUB MOVE OK")
+
+# 2.20.0 performance: the twice-a-second pass only touches pins that can change; minimap pins only on your continent;
+# a new, renamed or deleted marker redraws only its own pins; sync batches add theirs; deleted spots are indexed
+PERF = """
+LibStub("HereBeDragons-2.0").GetWorldCoordinatesFromZone = function(_, x, y, map) return x, y, map == 1440 and 1 or 0 end
+local P = LibStub("HereBeDragons-Pins-2.0")
+CALLS = { vec = 0, clear = 0 }
+local vec, clear = P.GetVectorToIcon, P.RemoveAllWorldMapIcons
+P.GetVectorToIcon = function(...) CALLS.vec = CALLS.vec + 1 return vec(...) end
+P.RemoveAllWorldMapIcons = function(...) CALLS.clear = CALLS.clear + 1 return clear(...) end
+"""
+L6, KM6, ns6 = load(only=["Gather"], extra=PERF)
+gt6 = L6.eval("SlashCmdList.GATHERKING")
+L6.execute("PLAYER.map, PLAYER.x, PLAYER.y = 1423, 0.2, 0.2"); gt6("mine thorium")
+L6.execute("PLAYER.x = 0.4"); gt6("herb peacebloom")
+L6.execute("PLAYER.x = 0.6"); gt6("mine copper")
+assert L6.eval("PINS.world") == 3 and L6.eval("PINS.mini") == 3 and L6.eval("CALLS.clear") <= 1, "added one by one, no rebuild"
+L6.execute("CALLS.vec = 0; ADVANCE(1)")
+assert L6.eval("CALLS.vec") == 3, "hide-near checks the rings on your map"
+L6.execute("PLAYER.map = 1429; CALLS.vec = 0; ADVANCE(1)")
+assert L6.eval("CALLS.vec") == 0, "nothing to check away from them"
+# a harvest fades its pins; the clock unfades them, also with the world map closed and opened again
+L6.execute("PLAYER.map, PLAYER.x = 1423, 0.6")
+L6.execute('FIRE("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 2575); LOOT = {"|Hitem:2770|h"}; LOOTINFO = {}; FIRE("LOOT_OPENED")')
+cu = L6.eval("(function() local r = {} for _, f in ipairs(FRAMES) do if f.node and f.node.n == 'Copper' then r[f.isMinimap and 'mm' or 'wm'] = f end end return r end)()")
+assert abs(cu.wm.alpha - 0.4) < 1e-9 and abs(cu.mm.alpha - 0.4) < 1e-9
+L6.execute("WorldMapFrame:Hide(); NOW = NOW + 600; ADVANCE(1)")
+assert cu.mm.alpha == 1 and abs(cu.wm.alpha - 0.4) < 1e-9, "world pins wait while the map is closed"
+L6.execute("WorldMapFrame:Show(); ADVANCE(1)")
+assert cu.wm.alpha == 1 and not cu.wm.icon.desaturated, "and catch up when it opens"
+# guild sync: only the new markers get pins; one on another continent gets no minimap pin
+L6.execute("GatherKingDB.sync.guild = true; IN_GUILD = true; CALLS.clear = 0")
+w, m = L6.eval("PINS.world"), L6.eval("PINS.mini")
+L6.execute('FIRE("CHAT_MSG_ADDON", "GatherKing1", "N1423,h,7000,7000,Peacebloom;1440,m,5000,5000,Copper", "GUILD", "Bob-Realm"); RUN_TIMERS()')
+assert L6.eval("PINS.world") == w + 2 and L6.eval("PINS.mini") == m + 1, (L6.eval("PINS.world"), L6.eval("PINS.mini"))
+assert L6.eval("CALLS.clear") == 0, "no full rebuild for a sync batch"
+# a rename redraws that marker; a delete takes its pins away
+L6.execute("PLAYER.x, PLAYER.y = 0.2, 0.2"); gt6("mine rich thorium")
+assert L6.eval("PIN('Rich Thorium')") is not None and L6.eval("PIN('Thorium')") is None and L6.eval("PINS.world") == w + 2
+gt6("delete nearby"); assert L6.eval("PINS.world") == w + 1 and L6.eval("CALLS.clear") == 0
+# deleted spots: an index, same answers (the first match settles), still in the fingerprint
+L6.execute("""local l = {} for i = 1, 3000 do l[i] = { t = 'herb', x = (i % 100) / 100, y = math.floor(i / 100) / 100 } end
+  l[#l + 1] = { t = 'mine', x = 0.5003, y = 0.5 }; l[#l + 1] = { t = 'mine', x = 0.5001, y = 0.5 }
+  GatherKingDB.deleted[1451] = l""")
+assert ns6.MergeShared(1451, "mine", 0.5, 0.5, "Copper", "Bob") is False
+assert L6.eval("GatherKingDB.deleted[1451][3001].x") == 0.5 and L6.eval("GatherKingDB.deleted[1451][3002].x") == 0.5001
+assert ns6.MergeShared(1451, "mine", 0.9, 0.9, "Copper", "Bob") is True
+assert ns6.MergeShared(1451, "herb", 0.33, 0.12, "Peacebloom", "Bob") is False
+assert ns6.SyncFingerprint()[0][1451].n == 3003
+assert not KM6.errorShown, last(L6)
+print("PERF OK")
 
 print("gather: ok")

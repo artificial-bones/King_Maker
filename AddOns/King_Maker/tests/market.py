@@ -209,6 +209,17 @@ assert box.GetText(box) == "" and len(list(ns.CurrentRows()[0].values())) > len(
 assert len(list(ns.Rank(None, "buy", L.table_from({"search": "  copper chain  "}))[0].values())) >= 2
 L.execute("MarketKingDB.profs = { [2] = true, [1] = true }"); mk(""); mk("")
 assert not KM.errorShown, last(L)
+# 2.20.0: the list is ranked again only when something it reads changed: a redraw refills the rows; new prices rank
+# it once, however many redraws they cause (the page hears PRICES_UPDATED twice)
+L.globals().MK = ns
+assert L.eval("MK.Recipes() == MK.Recipes()"), "the recipe list is built once and kept"
+b0 = ns.rankBuilds
+KM.Refresh(); KM.Refresh()
+assert ns.rankBuilds == b0, (b0, ns.rankBuilds)
+KM.mods.Scanner.Fire("PRICES_UPDATED")
+assert ns.rankBuilds == b0 + 1, (b0, ns.rankBuilds)
+L.execute("ScannerKingDB.prices[2851].p = ScannerKingDB.prices[2851].p + 1; ScannerKing.MergePrice(2852, 999, NOW + 5, 'Zed')"); KM.Refresh()
+assert ns.rankBuilds == b0 + 2, "a merged price ranks it again"
 print("UI OK")
 
 # Recipes from your own trade skill window (anything new in Forever)
@@ -235,6 +246,18 @@ r = ns.Recipe(2662)
 assert r.reagents[2] == 9 and r.skill > 0, "and win, keeping our learn skill"
 assert any("Learned 1 new Blacksmithing recipe" in str(o) for o in outputs(L)), outputs(L)[-3:]
 assert any("1 Blacksmithing recipe(s) differ" in str(o) for o in outputs(L)), outputs(L)[-3:]
+assert any(x.spell == 999001 for x in ns.Recipes().values()), "a recipe learned from the window joins the kept list"
+# 2.20.0: the window fires updates many times a second while you craft: read at once, then at most every half second
+L.execute("""
+READS = 0
+local real = C_TradeSkillUI.GetAllRecipeIDs
+C_TradeSkillUI.GetAllRecipeIDs = function() READS = READS + 1; return real() end
+UPTIME = UPTIME + 10
+FIRE("TRADE_SKILL_UPDATE"); FIRE("TRADE_SKILL_UPDATE"); FIRE("TRADE_SKILL_LIST_UPDATE")
+""")
+assert L.eval("READS") == 1, L.eval("READS")
+L.execute("RUN_TIMERS()")
+assert L.eval("READS") == 2, "the rest in one read after"
 
 # Patterns: trainer recipes are yours, pattern recipes aren't until a trade skill window shows them
 assert ns.PATTERNS[2661] is None and ns.HasRecipe(2661)            # Copper Chain Belt: trainer
@@ -250,7 +273,7 @@ GetNumTradeSkills = function() return #TS end
 GetTradeSkillInfo = function(i) return TS[i][1], TS[i][2] end
 GetTradeSkillRecipeLink = function(i) return TS[i].link end
 GetTradeSkillItemLink = function(i) return TS[i].item and ("|Hitem:" .. TS[i].item .. ":0|h") end
-FIRE("TRADE_SKILL_SHOW")
+FIRE("TRADE_SKILL_SHOW"); RUN_TIMERS()   -- (2.20.0: read at most every half second; this one came right after the last)
 """)
 assert ns.HasRecipe(3321) and "pattern recipe" in last(L), last(L)
 assert ns.HasRecipe(3325)                                         # Gemmed Copper Gauntlets (Plans), matched by item

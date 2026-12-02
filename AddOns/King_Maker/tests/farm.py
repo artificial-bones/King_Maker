@@ -62,7 +62,7 @@ LibQuestieDB = { Support = { Get = function(name) return { private = {
 
 
 def load(questie=False, **kw):
-    L, KM = fresh(only=["Scanner", "Farm", "Tracker"], extra=EXTRA + (QUESTIE if questie else ""), **kw)
+    L, KM = fresh(only=["Scanner", "Farm", "Tracker"], extra=EXTRA + (QUESTIE if questie else "") + kw.pop("extra", ""), **kw)
     return L, KM, KM.mods.Farm
 
 
@@ -201,6 +201,14 @@ assert KM.IsShown("mobs") and not KM.errorShown, last(L)
 assert any("No QuestieDB: mobs you've seen." in x for x in texts(L)) and L.eval('BTN("Min kills: 5")') is not None
 assert ids(ns) == [299]  # the only mob with 5+ kills
 assert row(ns, "mobs", 299) is not None
+# 2.20.0: a redraw with nothing changed (an item's info arriving, a scan's progress) reuses the list; data rebuilds it
+n = ns.listBuilds
+L.execute('FIRE("GET_ITEM_INFO_RECEIVED", 2318); RUN_TIMERS()'); KM.Refresh(); KM.Refresh()
+assert ns.listBuilds == n, (n, ns.listBuilds)
+# data changes while the page is open wait for the throttle (one rebuild for a burst of loot), clicks don't
+ns.Refresh(); ns.Refresh(); assert ns.listBuilds == n, "a data change waits for the throttle"
+L.execute("RUN_TIMERS()"); assert ns.listBuilds == n + 1, (n, ns.listBuilds)
+L.execute("RUN_TIMERS()"); assert ns.listBuilds == n + 1, "nothing left pending"
 L.execute("FarmKingDB.filter.minKills = 10"); KM.Refresh()
 assert ids(ns) == [] and "No mob has 10+ kills" in ns.tables.mobs.empty.text
 for label in ("Min kills: 10", "Min kills: 25", "Min kills: 50"):
@@ -361,7 +369,12 @@ L.execute('KILL(G(299, 70), "Young Wolf"); LOOTABLE[G(299, 70)] = true; FLOOT({ 
 L.execute('BTN("< Back"):Click()')
 L.execute('BTN("Mobs"):Click()')
 assert L.eval('BTN("Items")') is not None and ns.CurrentMode() == "mobs"
-L.execute('TYPE("leather")')
+# item search waits for a pause in the typing: one search for "lea" + "leather", not one per keystroke
+L.execute("RUN_TIMERS()"); KM.Refresh(); n = ns.listBuilds  # the loot above, applied
+L.execute('TYPE("lea")'); L.execute('TYPE("leather")')
+assert ns.listBuilds == n and ns.CurrentMode() == "mobs", "nothing searched while typing"
+L.execute("RUN_TIMERS()")
+assert ns.listBuilds == n + 1, (n, ns.listBuilds)
 assert ns.CurrentMode() == "items" and ids(ns) == [2318], ids(ns)
 t = texts(L); assert "DROPPED BY" in t and "BEST CHANCE" in t
 assert any("Light Leather" in x for x in t) and "2" in t and "100%" in t, t
@@ -383,10 +396,49 @@ L.eval("FarmKing").ShowItem(2318); assert KM.IsShown("mobs") and ids(ns) == [113
 L.execute('SIDE("All mobs"):Click()'); assert len(ids(ns)) == 3
 print("HUNT OK")
 
+# 2.20.0 performance: loot while the page is open waits for the throttle; seen mobs' info and spots are kept
+# until their record changes; zooming the map only resizes the pins; session notes are pruned out of combat
+KM.Show("mobs"); L.execute("RUN_TIMERS()"); KM.Refresh()
+n, sb = ns.listBuilds, ns.sideBuilds
+L.execute('KILL(G(299, 80), "Young Wolf"); LOOTABLE[G(299, 80)] = true; FLOOT({ { "|Hitem:2318:0|h", 1, { G(299, 80), 1 } } })')
+L.execute('FLOOT({ { "|Hitem:2318:0|h", 1, { G(299, 81), 1 } } })')
+KM.Refresh(); assert ns.listBuilds == n and ns.sideBuilds == sb, "a loot doesn't rebuild the open list at once"
+L.execute("RUN_TIMERS()"); assert ns.listBuilds == n + 1 and ns.sideBuilds == sb + 1, (n, ns.listBuilds, sb, ns.sideBuilds)
+same = L.eval("function(ns, id) return ns.MobInfo(id) == ns.MobInfo(id) end")
+assert same(ns, 299), "a seen mob's info is kept"
+before = L.eval("function(ns) return ns.MobInfo(299) end")(ns)
+L.execute('UNITS.target = { guid = G(299, 90), name = "Young Wolf", level = 7 }; FIRE("PLAYER_TARGET_CHANGED")')
+after = ns.MobInfo(299); assert after.lmax == 7 and before.lmax != 7, "seeing it again redoes its info"
+spots_same = L.eval("function(ns, id) return ns.Spots(id) == ns.Spots(id) end")
+L.execute('PLAYER.x, PLAYER.y = 0.61, 0.62; UNITS.target = { guid = G(4242, 1), name = "Lone Kobold", level = 3 }; FIRE("PLAYER_TARGET_CHANGED")')
+assert spots_same(ns, 4242) and len(ns.Spots(4242)[0]) == 1, "spots are kept"
+L.execute('PLAYER.x, PLAYER.y = 0.71, 0.72; UPTIME = UPTIME + 31; UNITS.target = { guid = G(4242, 2), name = "Lone Kobold", level = 3 }; FIRE("PLAYER_TARGET_CHANGED")')
+sp = ns.Spots(4242)[0]; assert len(sp) == 2 and abs(sp[2][2] - 0.71) < 1e-9, "a new spot shows at once"
+# zooming: same pins, only resized (no spot lookups)
+ns.SetTracked(299, True); L.execute("WorldMapFrame:Show(); FIRE('PLAYER_LOGIN')"); ns.UpdateMapPins()
+calls = L.eval("(function(ns) local n = 0; local old = ns.Spots; ns.Spots = function(...) n = n + 1 return old(...) end; return function() return n end, function() ns.Spots = old end end)")
+cnt, restore = calls(ns)
+L.execute("WorldMapFrame:OnCanvasScaleChanged()")
+assert cnt() == 0, "a zoom doesn't look spots up again"
+restore(); ns.SetTracked(299, False)
+# out of combat, corpses over an hour old are forgotten (saved), along with the session's notes
+L.execute("FarmKingDB.corpses['Creature-0-0-0-0-1-1'] = NOW - 4000; UPTIME = UPTIME + 120; FIRE('PLAYER_REGEN_ENABLED')")
+assert L.eval("FarmKingDB.corpses['Creature-0-0-0-0-1-1']") is None
+print("PERF OK")
+
 # 2.18.0: White Items is gone
 fk("white"); assert KM.CurrentPage() != "whites" and not KM.errorShown, last(L)
 assert L.eval("FarmKing.IsDrop(2318)") and not L.eval("FarmKing.IsDrop(12345)")
 print("DROPS OK")
+
+# QuestieDB is read in slices of about 4 ms a frame (debugprofilestop), not a fixed count
+L, KM, ns = load(questie=True, extra="CLOCK = 0; function debugprofilestop() CLOCK = CLOCK + 1 return CLOCK end")
+L.eval("SlashCmdList.FARMKING")("")
+steps = L.eval("(function() local n = 0 while #TIMERS > 0 and n < 100 do local fn = table.remove(TIMERS, 1) fn() n = n + 1 end return n end)()")
+assert ns.QuestieReady() and steps >= 3, steps
+qm = ns.QuestieMobs(); assert qm[299] and qm[500] and not qm[600]
+assert sorted(ns.QuestieDrops(500).values()) == [2589, 8000]
+print("QUESTIE BUDGET OK")
 
 # Moving 1.x data in from a Farm_King stub folder: the shape is kept, the old button settings go
 OLD = ("FarmKingDB = { mobs = { [299] = { k = 3, c = 90, i = { [2318] = { 1, 2 } }, z = {}, p = {}, name = 'Young Wolf' } }, "

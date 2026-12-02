@@ -27,6 +27,8 @@ local queue, sending = {}, false
 local pending, answerScheduled = {}, false
 local got, gotPending = {}, false
 local lastPart = {}  -- "sender:npcID" -> the last part received, so a lost part 0 can't mix answers
+local lastPartAt = {} -- "sender:npcID" -> GetTime() of that part: forgotten once an answer has gone quiet
+local PART_KEEP = 120
 
 local function enabled()
     return ns.db and IsInGuild and IsInGuild()
@@ -220,6 +222,10 @@ local function flushGot()
     gotPending = false
     for who, n in pairs(got) do KM.Print(ns, "Got drop data for " .. n .. " mob(s) from " .. who .. ".") end
     wipe(got)
+    local now = GetTime()
+    for key, t in pairs(lastPartAt) do
+        if now - t > PART_KEEP then lastPart[key], lastPartAt[key] = nil, nil end
+    end
     if ns.Refresh then ns.Refresh() end
 end
 
@@ -252,7 +258,7 @@ local function onMessage(text, sender)
                 b = nil -- the start of this answer was missed: keep what we had
             end
             if b then
-                lastPart[key] = b.part
+                lastPart[key], lastPartAt[key] = b.part, GetTime()
                 for item, e in pairs(b.i) do g.mobs[b.id].i[item] = e end
             end
         end

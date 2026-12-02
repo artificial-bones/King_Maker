@@ -112,25 +112,41 @@ function ns.Items(filter)
     return out
 end
 
--- What one character's (or the warband bank's) items are worth.
-local function assets(who)
-    local total, count = 0, 0
+-- 2.20: what each character's items came to, kept for the bags/money re-reads (ns.Snapshot(true)): only the
+-- character you're on changes there, so the others are reused while their counts (the same saved tables), the
+-- prices (any Scanner price event bumps priceVer) and the Valued at settings are unchanged, and none was loading.
+local assetCache, priceVer = {}, 0
+function ns.PricesChanged() priceVer = priceVer + 1 end
+
+-- What one character's (or the warband bank's) items are worth. reuse: take the cached sum when it still holds.
+local function assets(who, reuse)
+    local s = ns.db.stock[who] or {}
+    local c = assetCache[who]
+    if reuse and c and c.ver == priceVer and c.price == ns.db.ui.price and c.vendor == ns.db.ui.vendor and not c.loading
+        and c.bags == s.bags and c.bank == s.bank and c.mail == s.mail and c.ah == s.ah then
+        return c.total, c.count
+    end
+    local total, count, loading = 0, 0, false
     for _, place in ipairs(ns.PLACES) do
-        for id, n in pairs((ns.db.stock[who] or {})[place] or {}) do
+        for id, n in pairs(s[place] or {}) do
             local each = ns.Price(id)
+            if not each and not ns.ItemInfo(id) then loading = true end   -- a vendor price may still turn up
             total, count = total + (each or 0) * n, count + n
         end
     end
+    assetCache[who] = { total = total, count = count, loading = loading, ver = priceVer, price = ns.db.ui.price,
+        vendor = ns.db.ui.vendor, bags = s.bags, bank = s.bank, mail = s.mail, ah = s.ah }
     return total, count
 end
 
 -- Every character, richest first, and the warband bank last:
 -- { { who, class, level, faction, gold, mail, assets, items, worth, seen, bankSeen } }
-function ns.Characters()
+-- reuse: other characters' item worth from the cache (the snapshot after a bag or money change).
+local function characters(reuse)
     local out = {}
     for _, who in ipairs(ns.Known()) do
         local c = ns.db.chars[who] or {}
-        local a, n = assets(who)
+        local a, n = assets(who, reuse)
         local seen = ns.Seen(who)
         table.insert(out, { who = who, class = c.class, level = c.level, faction = c.faction,
             gold = c.gold or 0, mail = c.mail or 0, assets = a, items = n,
@@ -143,9 +159,15 @@ function ns.Characters()
     end)
     return out
 end
+ns.CharactersCached = function() return characters(true) end
 
--- { total, gold (on characters), mail (in mailboxes), assets (items), items (how many), chars }
-function ns.NetWorth()
+-- Worked out once a frame (KM.Memo): Home, the crown and the page all ask. A shared list: copy it before sorting.
+function ns.Characters()
+    if KM.Memo then return KM.Memo("Inventory.Characters", characters) end
+    return characters()
+end
+
+local function netWorth()
     local w = { total = 0, gold = 0, mail = 0, assets = 0, items = 0, chars = 0 }
     for _, c in ipairs(ns.Characters()) do
         w.gold, w.mail, w.assets, w.items = w.gold + c.gold, w.mail + c.mail, w.assets + c.assets, w.items + c.items
@@ -155,12 +177,19 @@ function ns.NetWorth()
     return w
 end
 
+-- { total, gold (on characters), mail (in mailboxes), assets (items), items (how many), chars }
+function ns.NetWorth()
+    if KM.Memo then return KM.Memo("Inventory.NetWorth", netWorth) end
+    return netWorth()
+end
+
 ---------------------------------------------------------------------------
 -- For other addons
 ---------------------------------------------------------------------------
 
--- How many of an item you own on every character: total, { ["Name-Realm"] = n }.
-function API.GetCount(itemID)
+-- How many of an item you own on every character: total, { ["Name-Realm"] = n }. Worked out once a frame per item
+-- (an item tooltip asks twice); the table is shared: read it, don't change it.
+local function getCount(itemID)
     local total, by = 0, {}
     for who, s in pairs(ns.db and ns.db.stock or {}) do
         for _, place in ipairs(ns.PLACES) do
@@ -170,6 +199,10 @@ function API.GetCount(itemID)
     end
     return total, by
 end
+function API.GetCount(itemID)
+    if KM.Memo then return KM.Memo("Inventory.GetCount|" .. tostring(itemID), getCount, itemID) end
+    return getCount(itemID)
+end
 
 -- Where you hold an item: { ["Name-Realm"] = { bags, bank, mail, ah, bagsT, bankT, mailT, ahT, ahn } }, how many in each
 -- place (0 for none) and when that place was last read (nil: never); ahn = how many of the ah ones are on the neutral
@@ -177,14 +210,18 @@ end
 function API.GetPlaces(itemID)
     local out = {}
     for who, s in pairs(ns.db and ns.db.stock or {}) do
-        local row, any = {}, false
+        local any = false
         for _, place in ipairs(ns.PLACES) do
-            local n = (s[place] or {})[itemID] or 0
-            row[place], row[place .. "T"] = n, s[place .. "T"]
-            if n > 0 then any = true end
+            if ((s[place] or {})[itemID] or 0) > 0 then any = true; break end
         end
-        row.ahn = (s.ahn or {})[itemID] or 0
-        if any then out[who] = row end
+        if any then                                  -- a row only for those holding it (2.20: no row made for the rest)
+            local row = {}
+            for _, place in ipairs(ns.PLACES) do
+                row[place], row[place .. "T"] = (s[place] or {})[itemID] or 0, s[place .. "T"]
+            end
+            row.ahn = (s.ahn or {})[itemID] or 0
+            out[who] = row
+        end
     end
     return out
 end
@@ -192,11 +229,19 @@ end
 -- { total, gold, mail, assets, items, chars }, all in copper.
 function API.NetWorth()
     if not ns.db then return nil end
-    return ns.NetWorth()
+    local out = {}
+    for k, v in pairs(ns.NetWorth()) do out[k] = v end   -- a copy: the frame's own is shared
+    return out
 end
 
 -- Copies of every character's row (see ns.Characters).
 function API.GetCharacters()
     if not ns.db then return {} end
-    return ns.Characters()
+    local out = {}
+    for i, c in ipairs(ns.Characters()) do
+        local row = {}
+        for k, v in pairs(c) do row[k] = v end
+        out[i] = row
+    end
+    return out
 end

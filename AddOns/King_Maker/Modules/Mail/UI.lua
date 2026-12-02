@@ -171,7 +171,9 @@ local function refreshSummary()
     end
 
     stratTable.emptyText = "Nothing in the ledger for this period yet. Open your mailbox: every auction house mail is recorded, sales dated when they sold."
-    stratTable:SetRows(s.strategies)
+    local strats = {}
+    for i, r in ipairs(s.strategies) do strats[i] = r end   -- the table sorts its list: not the frame's shared one
+    stratTable:SetRows(strats)
     footer:SetText(#ns.db.entries .. " mails recorded.  Click a strategy for its items; right-click an item in any list to choose its strategy.")
 end
 

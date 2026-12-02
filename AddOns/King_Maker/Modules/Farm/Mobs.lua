@@ -23,14 +23,30 @@ function ns.AllMobs()
 end
 
 -- Name, levels, rank and zone: what you've seen first, QuestieDB for the rest.
--- Mobs only QuestieDB knows don't change, so their info is kept for the session.
+-- Mobs only QuestieDB knows don't change, so their info is kept for the session. Mobs you've seen keep theirs
+-- until their saved record changes (a sighting, a new spot: ns.MobChanged); keyed by the record itself, so a
+-- replaced saved table starts over.
 local questieOnly = {}
+local seenInfo = setmetatable({}, { __mode = "k" }) -- saved mob record -> its info
 function ns.MobInfo(id)
-    if not ns.db.mobs[id] and questieOnly[id] then return questieOnly[id] end
+    local m = ns.db.mobs[id]
+    if m then
+        local hit = seenInfo[m]
+        if hit then return hit end
+    elseif questieOnly[id] then
+        return questieOnly[id]
+    end
     local info = ns.MobInfoFresh(id)
     -- Keep it only once QuestieDB's zones are loaded, so a zone isn't missed for the session.
-    if not ns.db.mobs[id] and (not ns.QuestieAvailable() or ns.QuestieZones()) then questieOnly[id] = info end
+    if not ns.QuestieAvailable() or ns.QuestieZones() then
+        if m then seenInfo[m] = info else questieOnly[id] = info end
+    end
     return info
+end
+
+-- A mob's saved record changed (seen again, a new spot): its info is worked out again next time.
+function ns.MobChanged(m)
+    if m then seenInfo[m] = nil end
 end
 
 function ns.MobInfoFresh(id)
@@ -73,8 +89,52 @@ end
 -- Combined drop data
 ---------------------------------------------------------------------------
 
+-- While a list is built (ns.CacheBegin .. ns.CacheEnd) each mob's combined numbers and value are worked out once,
+-- and guildmates' data is indexed by mob once instead of walked per mob. Nothing is kept past the build.
+local scope
+
+function ns.CacheBegin()
+    scope = { comb = {}, value = {} }
+end
+
+function ns.CacheEnd()
+    scope = nil
+end
+
+-- Guildmates' entries for one mob: { gm, ... }, from the index while a build is on.
+local function guildFor(id)
+    if not scope then return nil end
+    local by = scope.guildBy
+    if not by then
+        by = {}
+        for _, g in pairs(ns.db.guild) do
+            for mid, gm in pairs(g.mobs or {}) do
+                local l = by[mid]
+                if not l then l = {}; by[mid] = l end
+                l[#l + 1] = gm
+            end
+        end
+        scope.guildBy = by
+    end
+    return by[id] or {}
+end
+
+local combinedFresh
 -- kills, coin total, items { [itemID] = { times dropped, units } }, your kills, guildmates who added data
 function ns.Combined(id, withGuild)
+    if scope then
+        local key = id .. (withGuild and ":g" or ":")
+        local hit = scope.comb[key]
+        if not hit then
+            hit = { combinedFresh(id, withGuild) }
+            scope.comb[key] = hit
+        end
+        return hit[1], hit[2], hit[3], hit[4], hit[5]
+    end
+    return combinedFresh(id, withGuild)
+end
+
+combinedFresh = function(id, withGuild)
     local m = ns.db.mobs[id]
     local kills, coin, items = 0, 0, {}
     local mine, mates = 0, 0
@@ -91,11 +151,21 @@ function ns.Combined(id, withGuild)
         mine = m.k or 0
     end
     if withGuild then
-        for _, g in pairs(ns.db.guild) do
-            local gm = g.mobs and g.mobs[id]
-            if gm and (gm.k or 0) > 0 then
-                add(gm.k, gm.c, gm.i)
-                mates = mates + 1
+        local indexed = guildFor(id)
+        if indexed then
+            for _, gm in ipairs(indexed) do
+                if (gm.k or 0) > 0 then
+                    add(gm.k, gm.c, gm.i)
+                    mates = mates + 1
+                end
+            end
+        else
+            for _, g in pairs(ns.db.guild) do
+                local gm = g.mobs and g.mobs[id]
+                if gm and (gm.k or 0) > 0 then
+                    add(gm.k, gm.c, gm.i)
+                    mates = mates + 1
+                end
             end
         end
     end
@@ -105,7 +175,20 @@ end
 -- What each drop of this mob is worth per kill, with the current filters.
 -- Returns { gold per kill, coin per kill, kills, rows = { { item, chance, avgQty, unit, perKill, included } },
 --           best = itemID with the highest share, incomplete = some prices aren't known yet }
+local valueFresh
 function ns.Value(id, filter)
+    if scope and not filter then
+        local hit = scope.value[id]
+        if not hit then
+            hit = valueFresh(id)
+            scope.value[id] = hit
+        end
+        return hit
+    end
+    return valueFresh(id, filter)
+end
+
+valueFresh = function(id, filter)
     filter = filter or ns.db.filter
     local kills, coin, items, mine, mates = ns.Combined(id, filter.guild)
     local s = { kills = kills, mine = mine, mates = mates, rows = {} }
@@ -156,6 +239,28 @@ end
 -- { [npcID] = true } for every mob known to drop the item: from your kills,
 -- your guild's, and QuestieDB's drop lists.
 function ns.DroppedBy(item)
+    if scope then -- one pass over every mob's drops for the whole build, then a lookup per item
+        local by = scope.dropBy
+        if not by then
+            by = {}
+            local function note(id, i)
+                for it in pairs(i or {}) do
+                    local s = by[it]
+                    if not s then s = {}; by[it] = s end
+                    s[id] = true
+                end
+            end
+            for id, m in pairs(ns.db.mobs) do note(id, m.i) end
+            for _, g in pairs(ns.db.guild) do
+                for id, gm in pairs(g.mobs or {}) do note(id, gm.i) end
+            end
+            scope.dropBy = by
+        end
+        local out = {}
+        for id in pairs(by[item] or {}) do out[id] = true end
+        for _, id in ipairs(ns.QuestieDroppedBy(item) or {}) do out[id] = true end
+        return out
+    end
     local out = {}
     for id, m in pairs(ns.db.mobs) do if m.i and m.i[item] then out[id] = true end end
     for _, g in pairs(ns.db.guild) do
@@ -174,13 +279,26 @@ function ns.Chance(id, item)
 end
 
 -- Items whose name contains text: { { item, name }, ... }, at most limit of them.
+-- Names are lower-cased once and kept (QuestieDB's thousands don't change), not again per search.
+local lowerName, lowerCount = {}, 0
+local function lowered(name)
+    local l = lowerName[name]
+    if not l then
+        if lowerCount >= 50000 then wipe(lowerName); lowerCount = 0 end
+        l = name:lower()
+        lowerName[name] = l
+        lowerCount = lowerCount + 1
+    end
+    return l
+end
+
 function ns.SearchItems(text, limit)
     text = text:lower()
     local seen, out = {}, {}
     local function consider(item, name)
         if seen[item] or not name then return end
         seen[item] = true
-        if name:lower():find(text, 1, true) then table.insert(out, { item = item, name = name }) end
+        if lowered(name):find(text, 1, true) then table.insert(out, { item = item, name = name }) end
     end
     for _, m in pairs(ns.db.mobs) do
         for item in pairs(m.i or {}) do consider(item, ns.Item(item).name) end

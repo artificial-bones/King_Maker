@@ -484,7 +484,7 @@ assert cell.label.text == "NET WORTH CHANGE" and cell.main.text == nw.value
 L.execute("KMT.home.stats.cells[1]:Click()"); assert KM.CurrentPage() == "inventory", "a number opens its page"
 KM.Show("home")
 # top items: without Profit & Loss tracking, the Sales Ledger's best auction earners
-L.execute("MailKingDB.entries[1].item = 2589; MailKingDB.entries[2].item = 2770; KMT.realTracking = ProfitKing.IsTracking; ProfitKing.IsTracking = function() return false end")
+L.execute("MailKingDB.entries[1].item = 2589; MailKingDB.entries[2].item = 2770; KMT.realTracking = ProfitKing.IsTracking; ProfitKing.IsTracking = function() return false end; KMT.MemoClear()")  # saved data changed by hand mid-frame
 KM.Show("prices"); KM.Show("home")
 top = list(H.topItems.values())
 assert [t.item for t in top] == [2589, 2770] and top[0].value == 190000 and top[0].sub == "x20", [(t.item, t.value) for t in top]

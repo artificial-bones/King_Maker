@@ -21,6 +21,12 @@ EconKing = { API_VERSION = 1 }
 local API = EconKing
 ns.API = API
 
+-- 2.20.0: what the pages show from Price History is kept until something it's made from changes. ns.rev goes up
+-- with any change (a point recorded, numbers worked out again, a favorite, a name learned); ns.setRev only when
+-- items come or go.
+ns.rev, ns.setRev = 0, 0
+function ns.Changed() ns.rev = ns.rev + 1 end
+
 function ns.Now()
     return ScannerKing and ScannerKing.Now and ScannerKing.Now() or (GetServerTime and GetServerTime()) or time()
 end
@@ -89,12 +95,13 @@ function ns.Info(id)
     end
     if not name then
         -- arrives as GET_ITEM_INFO_RECEIVED; the King Maker window redraws the open page
-        if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+        KM.RequestItem(id)
         return c or {}
     end
     c = { name = name, q = quality }
     infos[id] = c
     ns.db.info[id] = (quality or "") .. ":" .. name
+    ns.rev = ns.rev + 1 -- a name the list sorts and searches by
     return c
 end
 
@@ -116,6 +123,7 @@ function API.IsFavorite(id) return ns.db and ns.db.fav[id] == true end
 
 function ns.SetFavorite(id, on)
     ns.db.fav[id] = on and true or nil
+    ns.rev = ns.rev + 1
     if ns.Refresh then ns.Refresh() end
     if ns.RefreshPanel then ns.RefreshPanel() end
 end
@@ -149,6 +157,7 @@ function ns.InitDB()
     if db.ui.tooltip == nil then db.ui.tooltip = true end
     if db.ui.ahPanel == nil then db.ui.ahPanel = true end -- the Favorites panel beside the auction house (Panel.lua)
     ns.db = db
+    ns.rev, ns.setRev = ns.rev + 1, ns.setRev + 1
     wipe(infos)
     if ns.ClearStats then ns.ClearStats() end -- numbers worked out from data that was just replaced
 end

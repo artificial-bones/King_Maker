@@ -180,7 +180,7 @@ local function itemText(id)
         local ok, n, _, quality = pcall(C_Item.GetItemInfo, id)
         if ok then name, q = n, quality end
     end
-    if not name and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    if not name then KM.RequestItem(id) end
     local hex = KM.UI and KM.UI.QUALITY and KM.UI.QUALITY[q or 1] or "ffffff"
     return "|cff" .. hex .. (name or ("Item " .. id)) .. "|r"
 end
@@ -219,6 +219,7 @@ end
 function ns.AddTooltipLines(tt, id)
     if not (ns.db and tt and id) then return end
     local pr = ns.db.ui.tooltip and ns.db.prices[id]
+    if ns.WantPrice and not (pr and pr.t and ns.Now() - pr.t < 6 * 3600) then pcall(ns.WantPrice, id) end -- ask the guild
     local more = ns.db.ui.sources
     local x = extras(id)
     local buy = more and vendorBuy(id)

@@ -47,6 +47,12 @@ ns.MODE_LABELS = { buy = "Buy mats", farm = "Use my mats" }
 
 local waiting = false
 
+-- 2.20.0: Crafting Profits keeps its ranked list until something it's made from changes. ns.rev goes up with
+-- anything besides the prices that can move a row: an item's details arriving, recipes learned from a window,
+-- recipes marked had or known, a vendor's price.
+ns.rev = 0
+function ns.Changed() ns.rev = ns.rev + 1 end
+
 function ns.ItemInfo(id)
     local c = ns.db.items[id]
     if c and c.name then return c end
@@ -57,12 +63,13 @@ function ns.ItemInfo(id)
         name, _, quality, ilvl, _, _, _, _, _, icon, sellPrice, classID = GetItemInfo(id)
     end
     if not name then
-        if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+        KM.RequestItem(id)
         waiting = true
         return c or {}
     end
     c = { name = name, q = quality, ilvl = ilvl, icon = icon, sell = sellPrice, class = classID }
     ns.db.items[id] = c
+    ns.rev = ns.rev + 1
     return c
 end
 
@@ -147,13 +154,24 @@ function ns.Recipe(spell)
     if b then return { spell = spell, item = b[1], prof = b[2], skill = b[3], reagents = b[4], made = b[5] or 1 } end
 end
 
--- Iterates { spell, item, prof, skill, reagents = { id, count, ... }, made }.
+-- Every recipe: { spell, item, prof, skill, reagents = { id, count, ... }, made }. 2.20.0: built once and kept (it was
+-- some 2,300 new tables a call) until db.learned changes: Events.lua's window reading calls ns.RecipesChanged, and a
+-- different number of learned recipes (or a new learned table) builds it again too. Shared: read it, don't change it.
+local recipeList, recipeRev, recipeKey = nil, 0, nil
+function ns.RecipesChanged() recipeRev = recipeRev + 1; ns.rev = ns.rev + 1 end
+
 function ns.Recipes()
+    local learned = ns.db.learned
+    local n = 0
+    for _ in pairs(learned) do n = n + 1 end
+    local key = recipeRev .. ":" .. n .. ":" .. tostring(learned)
+    if recipeList and recipeKey == key then return recipeList end
     local list = {}
     for spell in pairs(ns.RECIPES) do table.insert(list, ns.Recipe(spell)) end
-    for spell in pairs(ns.db.learned) do
+    for spell in pairs(learned) do
         if not ns.RECIPES[spell] then table.insert(list, ns.Recipe(spell)) end
     end
+    recipeList, recipeKey = list, key
     return list
 end
 
@@ -225,6 +243,7 @@ end
 
 function ns.SetHasRecipe(spell, has)
     has = has and true or false
+    ns.rev = ns.rev + 1
     -- Only remember the choice when it differs from what we'd work out anyway.
     if has == (autoOwned(spell) and true or false) then ns.Char().owned[spell] = nil else ns.Char().owned[spell] = has end
 end
@@ -304,6 +323,7 @@ function ns.InitDB()
     db.ui = db.ui or {}
     db.ui.button, db.ui.buttonAngle = nil, nil -- 1.x minimap button: the King Maker crown replaces it
     ns.db = db
+    ns.RecipesChanged()
     ns.TakeSkillup()
 end
 
@@ -351,6 +371,7 @@ SlashCmdList.MARKETKING = function(msg)
     elseif cmd == "recipes" then
         if rest == "reset" then
             ns.Char().owned = {}
+            ns.Changed()
             KM.Print(ns, "Cleared your have/don't-have marks; back to what your trade skill windows show.")
         else
             ns.db.recipes = (rest == "mine" or rest == "hide") and "mine" or "all"

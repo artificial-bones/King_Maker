@@ -193,14 +193,24 @@ local function watchdog(myRun, myPhase, lastPages)
     end)
 end
 
+-- The results of a browse (or item-key) search grow page by page, each page added at the end, so only the rows
+-- after the ones already read are new. Reset when a search is sent.
+local browseRead, queryPages = 0, 0
+
 local function readBrowse()
     local ok, results = pcall(C_AuctionHouse.GetBrowseResults)
-    if ok and results then
-        for _, r in ipairs(results) do
-            local id = r.itemKey and r.itemKey.itemID
-            if id and r.minPrice and r.minPrice > 0 then store(id, r.minPrice, r.totalQuantity) end
-        end
+    if not (ok and results) then results = nil end
+    local total = results and #results or 0
+    if total < browseRead then browseRead = 0 end -- the list started over: read it all
+    -- Nothing new: the same page announced twice (UPDATED and ADDED); it was handled the first time.
+    if results and queryPages > 0 and total == browseRead then return end
+    for i = browseRead + 1, total do
+        local r = results[i]
+        local id = r.itemKey and r.itemKey.itemID
+        if id and r.minPrice and r.minPrice > 0 then store(id, r.minPrice, r.totalQuantity) end
     end
+    browseRead = total
+    queryPages = queryPages + 1
     pages = pages + 1
     if phase == "browse" then
         progress("Trade Goods: " .. found .. " items so far")
@@ -230,6 +240,7 @@ local function sendChunk()
     local done = keysTotal - #keyChunks * KEY_CHUNK
     progress("Looking up items: " .. math.min(done, keysTotal) .. "/" .. keysTotal)
     if scanButton then scanButton:SetLabel(math.floor(math.min(done, keysTotal) / keysTotal * 100) .. "%") end
+    browseRead, queryPages = 0, 0
     if not pcall(C_AuctionHouse.SearchForItemKeys, keys, sorts()) then return startItems(scanList) end
     watchdog(run, "keys", pages)
 end
@@ -270,6 +281,7 @@ local function startBrowse()
         filters = {},
         itemClassFilters = { { classID = TRADE_GOODS } },
     }
+    browseRead, queryPages = 0, 0
     if not pcall(C_AuctionHouse.SendBrowseQuery, query) then return startKeys() end
     watchdog(run, "browse", pages)
 end

@@ -119,7 +119,15 @@ local function showSection(s)
         if other.frame then other.frame:Hide() end
     end
     local rows = type(s.rows) == "function" and KM.Safe(s.rows) or s.rows or {}
-    if s.frame and type(s.rows) == "function" then s.frame:Hide(); s.frame = nil end
+    -- Rows from a function are built again only when they changed (2.20.0): frames are never freed, so building a new
+    -- set on every click leaked a section's worth of frames each time.
+    local sig
+    if type(s.rows) == "function" then
+        local parts = {}
+        for _, row in ipairs(rows) do parts[#parts + 1] = tostring(row.type) .. ":" .. tostring(row.label) end
+        sig = table.concat(parts, "|")
+        if s.frame and s.frame.sig ~= sig then s.frame:Hide(); s.frame = nil end
+    end
     if not s.frame then
         s.frame = CreateFrame("Frame", nil, scroll.child)
         s.frame:SetPoint("TOPLEFT")
@@ -132,6 +140,7 @@ local function showSection(s)
             y = y - h
         end
         s.frame.height = -y
+        s.frame.sig = sig
         s.frame:SetHeight(math.max(1, -y))
     end
     s.frame:Show()
@@ -195,6 +204,8 @@ KM.RegisterSettings({ id = "general", label = "General", order = 0, rows = funct
           tip = "Makes the whole window bigger or smaller, up to what fits on your screen. You can also drag the dots in its bottom-right corner." },
         { type = "button", label = "Reset window zoom and position", tip = "Back to 100% and the middle of the screen, for when the window ends up off screen.",
           func = function() KM.ResetWindow() end },
+        { type = "button", label = "Dock the side panels again", tip = "Puts Favorites (auction house), My characters (mailbox) and the profession window's panel back beside their windows, if you dragged them away.",
+          func = function() KM.RedockAll() end },
         { type = "check", label = "Tell me when a guildmate has a newer King Maker", tip = "Guildmates running King Maker tell each other their version. When one has a newer one, you get a line in chat (once per session). /km version shows the newest seen.",
           get = function() return KingMakerDB.ui.versionNotice ~= false end,
           set = function(v) KingMakerDB.ui.versionNotice = v and true or false end },

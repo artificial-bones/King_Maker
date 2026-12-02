@@ -21,6 +21,8 @@ local page, tbl, footer, redLine, profTabs, allTab, modeButtons, deCheck, deOnly
 local query = ""          -- the search box's text; this session only
 local multi = true        -- more than one profession showing: the Skill column names the profession
 local shown, above = {}, 0
+local rankKey, rankWaiting -- what the shown rows were ranked from; whether item details were still loading then
+local RANK_WAIT = 5        -- seconds between rankings while item details trickle in
 
 local MODES = {
     buy = { label = ns.MODE_LABELS.buy, hint = "The materials are a cost: what's worth buying the mats for and crafting (flips)." },
@@ -212,8 +214,25 @@ local function refresh()
     local count = 0
     for _, p in ipairs(ns.PROFESSIONS) do if ns.Selected(p.id) then count = count + 1 end end
     multi = count > 1
-    shown, above = ns.Rank(nil, db.mode, { noDE = not db.includeDE and not db.deOnly, deOnly = db.deOnly,
-        noProcs = db.deOnly and db.deNoProcs, recipes = db.recipes, search = query })
+    -- Ranking evaluates every recipe: it runs again only when the prices or something else it reads changed
+    -- (2.20.0; scans and item names arriving redraw this page often, twice per price update).
+    local profs = {}
+    for _, p in ipairs(ns.PROFESSIONS) do if ns.Selected(p.id) then profs[#profs + 1] = p.id end end
+    local prices = ScannerKing and ScannerKing.PricesVersion and KM.Safe(ScannerKing.PricesVersion) or 0
+    local function key()
+        -- while some item's details were still loading at the last ranking, at most every few seconds as they arrive
+        local wait = rankWaiting and math.floor(GetTime() / RANK_WAIT) or ""
+        return table.concat({ prices, ns.rev, db.mode, tostring(db.includeDE), tostring(db.deOnly), tostring(db.deNoProcs),
+            tostring(db.recipes), query, table.concat(profs, ","), wait }, "\1")
+    end
+    if rankKey ~= key() then
+        ns.TakeWaiting()
+        shown, above = ns.Rank(nil, db.mode, { noDE = not db.includeDE and not db.deOnly, deOnly = db.deOnly,
+            noProcs = db.deOnly and db.deNoProcs, recipes = db.recipes, search = query })
+        rankWaiting = ns.TakeWaiting()
+        rankKey = key() -- (after: item details that arrived while ranking count as seen)
+        ns.rankBuilds = (ns.rankBuilds or 0) + 1 -- (tests)
+    end
     tbl.emptyText = query:match("%S") and ("No item names with \"" .. query .. "\" in them for these professions and filters.")
         or "Nothing to show for these professions and filters."
     tbl:SetRows(shown, fillRow)
@@ -409,6 +428,7 @@ KM.RegisterPage({
         return "Buy mats: the materials are a cost. What's worth buying the mats for and crafting (flips)?"
     end,
     build = buildPage, refresh = refresh,
+    hide = function() rankKey = nil end, -- opening the page always ranks afresh
 })
 
 ---------------------------------------------------------------------------

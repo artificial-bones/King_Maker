@@ -12,17 +12,28 @@ local COLORS = { { 1, 0.82, 0 }, { 0.3, 0.8, 1 }, { 0.6, 1, 0.3 }, { 1, 0.4, 0.8
 local DOT, RING = 6, 8          -- dot and outline size on screen
 local ROUND = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 
--- Spots for one mob: { { uiMapID, x, y }, ... } (x and y from 0 to 1)
+-- Spots for one mob: { { uiMapID, x, y }, ... } (x and y from 0 to 1). Treat the list as read-only: it's kept
+-- per mob (QuestieDB's spawns don't change) until a spot you saw it at is added, or tracking changes.
+local spotCache = {} -- npcID -> { spots, from, n = how many seen spots it was made with, last = the newest one }
 function ns.Spots(id)
-    local spots = ns.QuestieSpawns(id)
-    if spots and #spots > 0 then return spots, "QuestieDB" end
-    spots = {}
     local m = ns.db.mobs[id]
-    for _, p in ipairs(m and m.p or {}) do
-        local map, x, y = p:match("^(%d+):([%d%.]+):([%d%.]+)$")
-        if map then table.insert(spots, { tonumber(map), tonumber(x), tonumber(y) }) end
+    local seen = m and m.p
+    local n, last = seen and #seen or 0, seen and seen[#seen]
+    local hit = spotCache[id]
+    if hit and hit.n == n and hit.last == last then return hit.spots, hit.from end
+    local spots, from = ns.QuestieSpawns(id), "QuestieDB"
+    if not (spots and #spots > 0) then
+        spots, from = {}, "seen"
+        for _, p in ipairs(seen or {}) do
+            local map, x, y = p:match("^(%d+):([%d%.]+):([%d%.]+)$")
+            if map then table.insert(spots, { tonumber(map), tonumber(x), tonumber(y) }) end
+        end
     end
-    return spots, "seen"
+    -- Keep it once QuestieDB's zones are loaded (or there's no QuestieDB), so spawns aren't missed for the session.
+    if not ns.QuestieAvailable() or ns.QuestieZones() then
+        spotCache[id] = { spots = spots, from = from, n = n, last = last }
+    end
+    return spots, from
 end
 
 local function canvas()
@@ -40,8 +51,25 @@ local function pinTooltip(self)
     GameTooltip:Show()
 end
 
+local shown = 0 -- pins[1..shown] are on the map
+
+-- The map zoomed: same pins, same places (they're anchored to the canvas), only their size changes so they
+-- stay the same size on screen.
+function ns.ResizeMapPins()
+    local c = canvas()
+    if not c or shown == 0 then return end
+    local scale = (c.GetScale and c:GetScale()) or 1
+    for i = 1, shown do
+        local p = pins[i]
+        p:SetSize(RING / scale, RING / scale)
+        p.ring:SetSize(RING / scale, RING / scale)
+        p.tex:SetSize(DOT / scale, DOT / scale)
+    end
+end
+
 function ns.UpdateMapPins()
     for _, p in ipairs(pins) do p:Hide() end
+    shown = 0
     local c = canvas()
     if not c or not WorldMapFrame:IsShown() or not ns.db then return end
     local mapID = WorldMapFrame:GetMapID()
@@ -94,6 +122,7 @@ function ns.UpdateMapPins()
             end
         end
     end
+    shown = n
 end
 
 local hooked = false
@@ -106,12 +135,13 @@ local function hook()
     end
     -- Zooming changes the canvas scale: keep pins the same size on screen.
     if WorldMapFrame.OnCanvasScaleChanged then
-        hooksecurefunc(WorldMapFrame, "OnCanvasScaleChanged", function() ns.UpdateMapPins() end)
+        hooksecurefunc(WorldMapFrame, "OnCanvasScaleChanged", function() ns.ResizeMapPins() end)
     end
 end
 
 function ns.SetTracked(id, on)
     ns.db.track[id] = on and true or nil
+    spotCache[id] = nil
     hook()
     ns.UpdateMapPins()
 end

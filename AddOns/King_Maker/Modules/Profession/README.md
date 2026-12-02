@@ -70,3 +70,7 @@ Go to Settings > Profession window, or type `/km profession`:
 | Count materials as | Like Crafting Profits, Buy mats or Use my mats |
 
 The `-` button collapses the panel to a single line with the selected recipe's profit and verdict.
+
+Drag the panel by its header to put it anywhere, and it stays there (it stops following the profession window);
+**Dock** (or a double-click on it) puts it back. Docked, it steps past other addons' panels on the same side of the
+window instead of covering them, and when that side runs out of screen it docks on the other one.

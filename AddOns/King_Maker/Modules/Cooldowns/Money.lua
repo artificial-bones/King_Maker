@@ -118,7 +118,9 @@ end
 
 -- { spell, item, made, profit (headline, per craft), buyProfit, farmGain, sale, cost, price, listed, missing, mats }
 -- or nil when Market isn't loaded or the recipe is unknown. profit is nil until every price is known.
-function ns.Value(spell)
+-- 2.20: worked out once a frame per spell and mode (KM.Memo: a page refresh asks for each member many times). Shared:
+-- copy before changing it.
+local function value(spell)
     if ns.CATALOGUE[spell] and ns.CATALOGUE[spell].study then return ns.StudyValue(spell) end
     local m, r = market(), ns.Recipe(spell)
     if not (m and r) then return nil end
@@ -131,6 +133,10 @@ function ns.Value(spell)
     if type(fr) == "table" and not fr.missing then v.farmGain = fr.gain end
     if ns.Mode() == "farm" then v.profit = v.farmGain else v.profit = v.buyProfit end
     return v
+end
+function ns.Value(spell)
+    if not KM.Memo then return value(spell) end
+    return KM.Memo("Cooldowns.Value|" .. tostring(spell) .. "|" .. ns.Mode(), value, spell)
 end
 
 function ns.PerWeek(profit, dur) return profit and dur and dur > 0 and profit * WEEK / dur or nil end
@@ -149,11 +155,13 @@ function ns.KnownBy(key, gk)
     return out
 end
 
--- Every member the character knows, valued, best profit per day of cooldown first (unpriced last).
-function ns.Choices(key, gk)
+-- Every member the character knows, valued, best profit per day of cooldown first (unpriced last). 2.20: once a
+-- frame per character, group and mode (Pick, Idle, Pace and the tiles all ask); a pick or a reading clears it.
+local function choices(key, gk)
     local list = {}
     for _, spell in ipairs(ns.KnownBy(key, gk)) do
-        local v = ns.Value(spell) or { spell = spell, item = ns.Product(spell) }
+        local v = {}
+        for k, x in pairs(ns.Value(spell) or { spell = spell, item = ns.Product(spell) }) do v[k] = x end   -- Value's is shared
         if v.study and ns.StudyMaxed(ns.db.chars[key]) == false then
             -- below 300 somewhere: the talent levels the lowest skill instead, no essences
             v.profit, v.buyProfit, v.farmGain, v.sale, v.skillUp = nil, nil, nil, nil, true
@@ -168,6 +176,10 @@ function ns.Choices(key, gk)
         return a.spell < b.spell
     end)
     return list
+end
+function ns.Choices(key, gk)
+    if not KM.Memo then return choices(key, gk) end
+    return KM.Memo("Cooldowns.Choices|" .. tostring(key) .. "|" .. tostring(gk) .. "|" .. ns.Mode(), choices, key, gk)
 end
 
 -- The member to show: the player's pick if still known, else the best. Returns spell, its value, the choices.

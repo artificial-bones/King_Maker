@@ -301,15 +301,18 @@ buys = [e for e in ns.db.entries.values() if e.k == "buy" and e.item]
 assert buys, "the test save has purchases"
 # no Inventory module: everything bought counts as held
 L.execute("InventoryKing = nil")
+KM.MemoClear()  # globals swapped mid-frame: forget this frame's results (2.20 frame memo)
 bw = ns.BoughtWorth(0, None)
 assert bw.gone == 0 and bw.held + sum((e.g or 0) for e in ns.db.entries.values() if e.k == "buy" and not e.item) == bw.paid
 assert bw.worth == sum(int(1000 * (e.n or 1) * 0.95) for e in buys), bw.worth
 # Inventory says you own none of them: all gone, nothing held
 L.execute("InventoryKing = { GetCount = function(id) return BW_OWN[id] or 0, {} end }")
+KM.MemoClear()
 bw = ns.BoughtWorth(0, None)
 assert bw.worth == 0 and bw.held == 0 and bw.gone > 0
 # you own one of the first item: only one unit counts, priced today, at the newest purchase's cost
 first = buys[0]; L.execute("BW_OWN[%d] = 1" % first.item)
+KM.MemoClear()
 bw = ns.BoughtWorth(0, None)
 assert bw.worth == int(1000 * 0.95), bw.worth
 assert 0 < bw.held <= max((e.g or 0) for e in buys if e.item == first.item)
@@ -341,6 +344,7 @@ assert u["Silk Cloth"].why == "never" and u["Silk Cloth"].listEach is None
 assert list(ns.NotSelling(0).values())[0].name == "Linen Cloth"  # most deposits lost first
 # with the Inventory module: how many you still have (the mailbox read above holds the returned items)
 L.execute('InventoryKingDB.stock["Alt-Forever"] = { bags = { [2589] = 40 } }')
+KM.MemoClear()  # saved data written straight in, mid-frame
 held = {r.name: r for r in ns.NotSelling(0).values()}["Linen Cloth"].held
 assert held == 40 + 20, held
 assert L.eval("MailKing.Stock(2589)") == 60
@@ -428,6 +432,13 @@ L.execute("OpenMailFrame:Show()")
 assert panel.point[2].name == "OpenMailFrame" and panel.point[3] == "TOPRIGHT"
 L.execute("OpenMailFrame:Hide()")
 assert panel.point[2].name == "MailFrame" and panel.point[3] == "TOPRIGHT"
+# 2.20.0: dragged away, it stays put (letter or not) until Dock puts it back
+L.execute('MailKingAltsPanel:RunScript("OnDragStart"); MailKingAltsPanel.left, MailKingAltsPanel.top = 40, 500; MailKingAltsPanel:RunScript("OnDragStop")')
+assert L.eval("KingMakerDB.ui.docks.mail.x") == 40 and panel.point[2].name == "UIParent" and ns.altsDock.button.shown is True
+L.execute("OpenMailFrame:Show()"); assert panel.point[2].name == "UIParent"
+L.execute("OpenMailFrame:Hide()")
+click(ns.altsDock.button)
+assert L.eval("KingMakerDB.ui.docks.mail") is None and panel.point[2].name == "MailFrame"
 # the setting and /mlk alts hide and show it
 mlk = L.eval("SlashCmdList.MAILKING")
 mlk("alts off"); assert L.eval("MailKingDB.ui.alts") is False and panel.shown is False
@@ -465,7 +476,7 @@ assert L.eval("MailKingDB.altNames['Bank-Forever']") == "Bank Vault"
 assert "Bank Vault" in [a.name for a in ns.Alts().values()]
 assert not ns.LearnAltName("Somebody Else") and not ns.LearnAltName("Tank"), "no alt called that / no surname"
 L.execute('GetInboxHeaderInfo = function(i) return nil, nil, INBOX[i].sender, "hi", 0, 0, 30 end; GetInboxNumItems = function() return #INBOX end')
-L.execute('INBOX = { { sender = "Fresh Start" } }; FIRE("MAIL_INBOX_UPDATE")')
+L.execute('INBOX = { { sender = "Fresh Start" } }; FIRE("MAIL_INBOX_UPDATE"); RUN_TIMERS()')  # read once the inbox settles
 assert L.eval("MailKingDB.altNames['Fresh-Forever']") == "Fresh Start"
 print("ALTS OK")
 
@@ -591,5 +602,37 @@ ns.SelectTab("buy"); assert [e.name for e in cur(ns)] == ["Copper Ore"]
 ns.SelectTab("summary"); assert not KM.errorShown, last(L)
 click(ns.houseBtn); assert ns.db.ui.house is None and ns.houseBtn.label.text == "All houses"
 print("NEUTRAL OK")
+
+# 2.20: the ledger's views once a frame (a new mail clears them), each item's strategy looked up once per pass, the
+# flip check by halving over sorted times; surnames learned once per inbox read, never from the auction house.
+L, KM, ns = load()
+L.globals().MNS = ns
+aw = ns.AnyWithin
+times = L.table_from({1: 10, 2: 20, 3: 30})
+assert aw(times, 15, 20) and aw(times, 0, 10) and aw(times, 30, 99) and not aw(times, 21, 29) and not aw(times, 31, 40)
+assert not aw(L.table_from({}), 0, 99) and not aw(None, 0, 99)
+L.execute("MAIL({" + ",".join([sale("Linen Cloth", 20, 2000, "Bob", 30), sale("Linen Cloth", 5, 500, "Cid", 29),
+    sale("Copper Ore", 10, 900, "Dee", 28)]) + "})")
+assert L.eval("MNS.Summary(0) == MNS.Summary(0)") and L.eval("MNS.Buyers(0) == MNS.Buyers(0)")
+n0 = ns.Summary(0).sales
+L.execute("MAIL({" + sale("Silk Cloth", 10, 5000, "Bob", 27) + "})")
+assert ns.Summary(0).sales == n0 + 1, "a new mail clears the frame's results"
+L.execute("ASK = 0; local real = MNS.ItemStrategy; MNS.ItemStrategy = function(...) ASK = ASK + 1; return real(...) end")
+KM.MemoClear(); ns.Summary(0)
+kinds = {(e.item, e.name) for e in entries(L)}
+assert L.eval("ASK") == len(kinds) < len(entries(L)), (L.eval("ASK"), len(kinds))
+L, KM, ns = load(only=["Inventory", "Rested", "Mail"], seed=ALTS)
+L.globals().MNS = ns
+L.execute('GetInboxHeaderInfo = function(i) return nil, nil, INBOX[i].sender, "hi", 0, 0, 30 end; GetInboxNumItems = function() return #INBOX end')
+L.execute("LEARN = 0; local real = MNS.LearnAltName; MNS.LearnAltName = function(...) LEARN = LEARN + 1; return real(...) end")
+L.execute('INBOX = { { sender = "Bank Auction House" }, { sender = "Someone Else" } }')
+L.execute('FIRE("MAIL_INBOX_UPDATE"); FIRE("MAIL_INBOX_UPDATE"); FIRE("MAIL_INBOX_UPDATE"); RUN_TIMERS()')
+assert L.eval("LEARN") == 1, "one read of the inbox, the auction house skipped"
+assert L.eval("MailKingDB.altNames['Bank-Forever']") is None
+L.execute("MailKingDB.altNames = {}; InventoryKingDB.chars = {}; RestedKingDB.chars = {}; LEARN = 0")
+L.execute('FIRE("MAIL_INBOX_UPDATE"); RUN_TIMERS()')
+assert L.eval("LEARN") == 0, "no alt missing its surname: nothing to read"
+assert not KM.errorShown, last(L)
+print("FRAME MEMO OK")
 
 print("mail: ok")

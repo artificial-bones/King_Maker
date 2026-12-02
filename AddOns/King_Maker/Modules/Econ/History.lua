@@ -356,13 +356,17 @@ function ns.Get(id)
     end
 end
 
-local function put(id, rec) ns.db.items[id] = packItem(rec) end
+local function put(id, rec)
+    ns.db.items[id] = packItem(rec)
+    ns.rev = ns.rev + 1
+end
 
 local function item(id)
     local rec = ns.Get(id)
     if not rec then
         rec = { n = 0, "", "", "", "" }
         put(id, rec)
+        ns.setRev = ns.setRev + 1
     end
     return rec
 end
@@ -478,6 +482,7 @@ function ns.Forget(id)
     if not ns.db.fav[id] then ns.db.info[id] = nil end
     ns.db.listings[id] = nil
     cache[id] = nil
+    ns.rev, ns.setRev = ns.rev + 1, ns.setRev + 1
 end
 
 -- Rolls an item's old points into coarser levels, or forgets it. Returns "forgot", "rolled" or nil.
@@ -577,9 +582,19 @@ local function countPoints(s, into)
     end
 end
 
+-- Counting the points reads every item's string; the Settings page and /ek status ask on every open. So that count is
+-- kept until Price History changes, or for a minute at most while it keeps changing (scans, guild prices).
+local SIZE_KEEP = 60
+local sized -- { rev, at, bytes, items, points }
+
 -- About how big Price History is in the saved file, and how many points it holds (per level, when asked).
-function ns.SavedSize(withPoints)
+-- fresh: count again even if the last count is under a minute old.
+function ns.SavedSize(withPoints, fresh)
     local db = ns.db
+    if withPoints and sized and sized.db == db and (sized.rev == ns.rev or (not fresh and GetTime() - sized.at < SIZE_KEEP)) then
+        local p = sized.points
+        return sized.bytes, sized.items, { p[1], p[2], p[3], p[4] }
+    end
     local bytes, items, points = 0, 0, withPoints and { 0, 0, 0, 0 } or nil
     for id, it in pairs(db.items) do
         bytes, items = bytes + sizeOf(id, it), items + 1
@@ -602,6 +617,9 @@ function ns.SavedSize(withPoints)
     end
     for id, s in pairs(db.listings) do bytes = bytes + #tostring(id) + #tostring(s) + 8 end
     bytes = bytes + #db.scans * 45
+    if points then
+        sized = { db = db, rev = ns.rev, at = GetTime(), bytes = bytes, items = items, points = { points[1], points[2], points[3], points[4] } }
+    end
     return bytes, items, points
 end
 
@@ -662,6 +680,7 @@ function ns.CompactAll(done, quiet)
         local r = ns.Compact(id, now)
         if r == "forgot" then forgot = forgot + 1 elseif r == "rolled" then rolled = rolled + 1 end
     end, function()
+        ns.db.compactAt = now -- (2.20.0) set once it's done, so a pass cut short by /reload runs again at login
         local after = not quiet and ns.SavedSize() or nil
         if not quiet then
             ns.db.sizeLog = { t = ns.Now(), what = "compact", before = before, after = after, forgot = forgot, rolled = rolled }
@@ -671,12 +690,24 @@ function ns.CompactAll(done, quiet)
     end, MIGRATE_BATCH)
 end
 
+-- A scan rolls up the items it saw; every other item (and forgetting long-gone ones) waits for this: a pass over
+-- everything at most once a day (db.compactAt, 2.20.0), at login or after a scan. True if it started one.
+local compacting = false
+function ns.CompactDaily(now)
+    local at = ns.db and ns.db.compactAt
+    now = now or ns.Now()
+    if compacting or (at and now >= at and now - at < DAY) then return false end
+    compacting = true
+    ns.CompactAll(function() compacting = false end, true)
+    return true
+end
+
 -- Settings > Price History > Compact now, and /ek compact.
 function ns.CompactNow()
     if not ns.db then return end
     KM.Print(ns, "Compacting Price History...")
     ns.CompactAll(function(before, after, forgot)
-        local _, items, pts = ns.SavedSize(true)
+        local _, items, pts = ns.SavedSize(true, true)
         local total = pts[1] + pts[2] + pts[3] + pts[4]
         KM.Print(ns, "Price History compacted: about " .. ns.FormatBytes(before) .. " -> " .. ns.FormatBytes(after) .. ", "
             .. KM.Commas(items) .. " items, " .. KM.Commas(total) .. " points kept"
@@ -767,7 +798,7 @@ local cacheTime = 0
 -- Numbers are kept until the next scan, or an hour at most, so "last 7 days" stays true.
 local function checkCache()
     local now = ns.Now()
-    if now - cacheTime > 3600 then wipe(cache); cacheTime = now end
+    if now - cacheTime > 3600 then wipe(cache); cacheTime = now; ns.rev = ns.rev + 1 end
 end
 
 -- Stats only if they're already worked out: stats (or nil) and whether they're still missing.
@@ -796,67 +827,114 @@ local function seenOf(it)
     if type(it) == "table" then return tonumber(it.seen) end
 end
 
-function ns.Record(results, kind, method)
-    if not ns.db or type(results) ~= "table" then return 0 end
+-- Recording is in steps, so a whole auction house can be spread over frames (ns.RecordLater, 2.20.0) or done at
+-- once (ns.Record) with the same code.
+
+-- The scan first: its number, and its gap (what its points' added and gone cover).
+local function beginRecord(results, kind, method)
     local now = ns.Now()
     local deep = kind == "deep"
     local full = deep and method == "replicate"
-    local complete = deep and method ~= "partial"
     local diff = full and ns.db.listingsTime and now - ns.db.listingsTime <= DIFF_GAP
-    local gap = diff and (now - ns.db.listingsTime) or nil
-    local newListings = full and {} or nil
-    -- The scan first: its number, and its gap (what its points' added and gone cover).
+    local ctx = { results = results, now = now, complete = deep and method ~= "partial", diff = diff,
+                  gap = diff and (now - ns.db.listingsTime) or nil, newListings = full and {} or nil, n = 0, touched = {} }
     scanMaps() -- numbers any scans from before 2.6.1 first
     ns.db.scanSeq = (ns.db.scanSeq or 0) + 1
-    local scan = { t = now, k = kind, n = 0, g = gap, i = ns.db.scanSeq }
-    table.insert(ns.db.scans, scan)
+    ctx.scan = { t = now, k = kind, n = 0, g = ctx.gap, i = ns.db.scanSeq }
+    table.insert(ns.db.scans, ctx.scan)
     while #ns.db.scans > SCANS_KEEP do table.remove(ns.db.scans, 1) end
-    local n = 0
-    for id, r in pairs(results) do
-        if type(id) == "number" and type(r) == "table" and (r.p or r.q) then
-            local added, gone
-            if newListings and r.l then
-                local map = listingMap(r.l)
-                newListings[id] = listingString(map)
-                if diff then added, gone = compareMaps(parseListings(ns.db.listings[id]), map) end
-            end
-            local rec = item(id)
-            -- Market only from a full Deep Scan; other scans only see the lowest price.
-            local v = { now, r.m, r.p, r.q, r.n, added, gone, nil, added and gap }
-            if not repeats(rec, v, now) then appendRaw(rec, v, gap) end
-            rec.seen, rec.n = now, rec.n + 1
-            put(id, rec)
-            n = n + 1
-        end
+    return ctx
+end
+
+-- One item the scan saw.
+local function recordItem(ctx, id, r)
+    if not (type(id) == "number" and type(r) == "table" and (r.p or r.q)) then return end
+    local now, gap = ctx.now, ctx.gap
+    local added, gone
+    if ctx.newListings and r.l then
+        local map = listingMap(r.l)
+        ctx.newListings[id] = listingString(map)
+        if ctx.diff then added, gone = compareMaps(parseListings(ns.db.listings[id]), map) end
     end
-    if complete then
-        -- Items that were on the auction house lately but aren't now: none listed.
-        local zero = {}
-        for id, it in pairs(ns.db.items) do
-            local seen = seenOf(it)
-            if not results[id] and seen and now - seen <= ZERO_KEEP then zero[#zero + 1] = id end
-        end
-        for _, id in ipairs(zero) do
-            local rec = ns.Get(id)
-            if rec then
-                local gone
-                if diff and ns.db.listings[id] then gone = select(2, parseListings(ns.db.listings[id])) end
-                appendRaw(rec, { now, nil, nil, 0, 0, diff and 0 or nil, gone, nil, diff and gap or nil }, gap)
-                rec.n = rec.n + 1
-                put(id, rec)
-            end
-        end
-        ns.db.lastDeep = now
-    end
-    if newListings then ns.db.listings, ns.db.listingsTime = newListings, now end
-    scan.n = n
+    local rec = item(id)
+    -- Market only from a full Deep Scan; other scans only see the lowest price.
+    local v = { now, r.m, r.p, r.q, r.n, added, gone, nil, added and gap }
+    if not repeats(rec, v, now) then appendRaw(rec, v, gap) end
+    rec.seen, rec.n = now, rec.n + 1
+    put(id, rec)
+    ctx.n = ctx.n + 1
+    ctx.touched[#ctx.touched + 1] = id
+end
+
+-- After a complete Deep Scan: an item that was on the auction house lately but isn't now gets "none listed".
+local function recordZero(ctx, id)
+    if ctx.results[id] then return end
+    local now = ctx.now
+    local seen = seenOf(ns.db.items[id])
+    if not (seen and now - seen <= ZERO_KEEP) then return end
+    local rec = ns.Get(id)
+    if not rec then return end
+    local diff, gone = ctx.diff, nil
+    if diff and ns.db.listings[id] then gone = select(2, parseListings(ns.db.listings[id])) end
+    appendRaw(rec, { now, nil, nil, 0, 0, diff and 0 or nil, gone, nil, diff and ctx.gap or nil }, ctx.gap)
+    rec.n = rec.n + 1
+    put(id, rec)
+    ctx.touched[#ctx.touched + 1] = id
+end
+
+local function endRecord(ctx)
+    local now = ctx.now
+    if ctx.complete then ns.db.lastDeep = now end
+    if ctx.newListings then ns.db.listings, ns.db.listingsTime = ctx.newListings, now end
+    ctx.scan.n = ctx.n
     wipe(cache)
     cacheTime = now
-    -- Roll up old points, then work out every item's numbers ahead of time.
-    local ids = allIds()
-    ns.Background(ids, function(id) ns.Compact(id, now) end, nil, MIGRATE_BATCH)
-    ns.Background(ids, function(id) ns.Stats(id) end, function() if ns.Refresh then ns.Refresh() end end)
-    return n
+    ns.rev = ns.rev + 1
+    -- Roll up old points of the items this scan touched (everything else once a day), then work out the favorites'
+    -- numbers ahead of time; the rest are worked out when something asks (the list warms what it shows).
+    ns.Background(ctx.touched, function(id) ns.Compact(id, now) end, nil, MIGRATE_BATCH)
+    ns.CompactDaily(now)
+    local favs = {}
+    for id in pairs(ns.db.fav) do favs[#favs + 1] = id end
+    ns.Background(favs, function(id) ns.Stats(id) end, function() if ns.Refresh then ns.Refresh() end end)
+    return ctx.n
+end
+
+-- Records a scan's results in one go (tests, and other callers that need the points right away).
+function ns.Record(results, kind, method)
+    if not ns.db or type(results) ~= "table" then return 0 end
+    local ctx = beginRecord(results, kind, method)
+    for id, r in pairs(results) do recordItem(ctx, id, r) end
+    if ctx.complete then
+        local ids = allIds()
+        for _, id in ipairs(ids) do recordZero(ctx, id) end
+    end
+    return endRecord(ctx)
+end
+
+local RECORD_BATCH, ZERO_BATCH = 150, 400
+
+-- The same, a batch of items per frame (a scan's SCAN_RESULTS; a full Deep Scan is every item on the auction
+-- house), then done(items recorded). Queued behind any background work already running, so two scans never mix.
+function ns.RecordLater(results, kind, method, done)
+    if not ns.db or type(results) ~= "table" then
+        if done then pcall(done, 0) end
+        return
+    end
+    local ctx
+    local ids, zero = {}, {} -- zero is filled in once the scan's own items are in (Background reads #ids each frame)
+    for id in pairs(results) do ids[#ids + 1] = id end
+    ns.Background({ true }, function() ctx = beginRecord(results, kind, method) end, nil, 1)
+    ns.Background(ids, function(id) recordItem(ctx, id, results[id]) end, function()
+        if ctx and ctx.complete then
+            for id in pairs(ns.db.items) do zero[#zero + 1] = id end
+        end
+    end, RECORD_BATCH)
+    ns.Background(zero, function(id) recordZero(ctx, id) end, function()
+        local n = ctx and endRecord(ctx) or 0
+        ctx, results = nil, nil
+        if done then pcall(done, n) end
+    end, ZERO_BATCH)
 end
 
 ---------------------------------------------------------------------------
@@ -999,15 +1077,15 @@ function ns.RecordGuild(batch)
                 rec.n = rec.n + 1
                 rec.seen = math.max(rec.seen or 0, r.t)
                 put(id, rec)
+                cache[id] = nil -- only these items' numbers change (2.20.0: the whole cache went with every batch)
                 n = n + 1
             end
         end
     end
-    if n > 0 then wipe(cache) end
     return n
 end
 
-function ns.ClearStats() wipe(cache); cacheTime = ns.Now() end
+function ns.ClearStats() wipe(cache); cacheTime = ns.Now(); ns.rev = ns.rev + 1 end
 
 ---------------------------------------------------------------------------
 -- Hearing about scans
@@ -1017,18 +1095,26 @@ local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")
 f:SetScript("OnEvent", function()
     if not ns.db then return end
-    -- Old data first (a few items a frame), then roll up, then the numbers for every item.
+    -- Old data first (a few items a frame), then roll up (once a day). Numbers are worked out when something asks:
+    -- the list warms what it shows in the background, tooltips one item at a time.
     ns.Migrate()
-    ns.CompactAll(nil, true)
-    ns.Background(allIds(), function(id) ns.Stats(id) end)
+    ns.CompactDaily()
     if ScannerKing and ScannerKing.RegisterCallback then
+        local guildNew = false
         ScannerKing.RegisterCallback("Econ_King", function(event, results, kind, method)
             if event == "GUILD_PRICES" then
-                if ns.RecordGuild(results) > 0 and ns.Refresh then ns.Refresh() end
+                -- recorded now; the page redraws with the PRICES_UPDATED that follows (at most every 30 s in a catch-up)
+                if ns.RecordGuild(results) > 0 then guildNew = true end
+            elseif event == "PRICES_UPDATED" then
+                if guildNew then
+                    guildNew = false
+                    if ns.Refresh then ns.Refresh() end
+                end
             elseif event == "SCAN_RESULTS" then
-                local n = ns.Record(results, kind, method)
-                if kind == "deep" and n > 0 then KM.Print(ns, "Recorded " .. n .. " items from the Deep Scan.") end
-                if ns.Refresh then ns.Refresh() end
+                ns.RecordLater(results, kind, method, function(n)
+                    if kind == "deep" and n > 0 then KM.Print(ns, "Recorded " .. n .. " items from the Deep Scan.") end
+                    if ns.Refresh then ns.Refresh() end
+                end)
             end
         end)
     end

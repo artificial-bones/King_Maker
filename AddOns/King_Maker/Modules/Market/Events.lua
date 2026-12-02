@@ -27,6 +27,7 @@ local function markKnown(spell)
     local known = ns.Char().known
     if known[spell] then return false end
     known[spell] = true
+    ns.Changed()
     return ns.PATTERNS[spell] ~= nil
 end
 
@@ -90,7 +91,8 @@ local function recordMerchant()
         end
         -- Only items the vendor always has, for plain gold.
         if id and price and price > 0 and available == -1 and not extended then
-            ns.db.vendor[id] = price / math.max(quantity or 1, 1)
+            local each = price / math.max(quantity or 1, 1)
+            if ns.db.vendor[id] ~= each then ns.db.vendor[id] = each; ns.Changed() end
         end
     end
 end
@@ -127,6 +129,10 @@ local function learnTradeSkill()
     local ok, ids = pcall(C_TradeSkillUI.GetAllRecipeIDs)
     if not ok or not ids then return end
     local added, changed, news = 0, 0, 0
+    local learned = ns.db.learned
+    local function learn(id, w)
+        if learned[id] ~= w then learned[id] = w; ns.RecipesChanged() end
+    end
     local readAll = not readThisSession[prof.id]
     readThisSession[prof.id] = true
     for _, recipeID in ipairs(ids) do
@@ -140,13 +146,13 @@ local function learnTradeSkill()
             local w = fromWindow(recipeID, prof.id)
             if w then
                 if not built then
-                    if not ns.db.learned[recipeID] then added = added + 1 end
-                    ns.db.learned[recipeID] = w
+                    if not learned[recipeID] then added = added + 1 end
+                    learn(recipeID, w)
                 elseif ns.SameRecipe(built, w) then
-                    ns.db.learned[recipeID] = nil -- the built-in data is right
+                    learn(recipeID, nil) -- the built-in data is right
                 else
-                    if not ns.db.learned[recipeID] then changed = changed + 1 end
-                    ns.db.learned[recipeID] = w
+                    if not learned[recipeID] then changed = changed + 1 end
+                    learn(recipeID, w)
                 end
             end
         end
@@ -168,6 +174,25 @@ local function onTradeSkill()
     ns.Refresh()
 end
 
+-- The trade skill window fires its updates many times a second while you craft, and reading it walks every recipe:
+-- the first update is read straight away, the rest at most every TRADE_WAIT seconds (2.20.0).
+local TRADE_WAIT = 0.5
+local tradeAt, tradePending = nil, false
+local function tradeSkillSoon()
+    if tradePending then return end
+    local now = GetTime()
+    if not tradeAt or now - tradeAt >= TRADE_WAIT or now < tradeAt then
+        tradeAt = now
+        return onTradeSkill()
+    end
+    tradePending = true
+    C_Timer.After(TRADE_WAIT - (now - tradeAt), function()
+        tradePending = false
+        tradeAt = GetTime()
+        onTradeSkill()
+    end)
+end
+
 -- (Item details trickling in, GET_ITEM_INFO_RECEIVED, are handled by the King Maker window: it redraws the open page.)
 local f = CreateFrame("Frame")
 KM.Register(f, "MERCHANT_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "CRAFT_SHOW", "CRAFT_UPDATE",
@@ -178,7 +203,7 @@ f:SetScript("OnEvent", function(_, event, ...)
         pcall(recordMerchant)
     elseif event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE"
         or event == "CRAFT_SHOW" or event == "CRAFT_UPDATE" then
-        onTradeSkill()
+        tradeSkillSoon()
     elseif event == "NEW_RECIPE_LEARNED" then
         -- (spellID) when the client gives it; otherwise the next window opening catches it
         local spell = ...

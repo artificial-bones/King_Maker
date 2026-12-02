@@ -307,7 +307,7 @@ local function flushSummary()
         KM.Print(ns, "Got " .. n .. " new marker(s) from " .. sender .. ".")
     end
     wipe(received)
-    ns.Refresh()
+    ns.FlushPins() -- only the markers that came in get pins; the rest stay as they are
 end
 
 -- After a short random wait, answer someone unless a guildmate said they're on it.

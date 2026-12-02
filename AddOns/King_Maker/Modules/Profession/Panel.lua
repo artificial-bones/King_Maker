@@ -4,6 +4,9 @@ local ns = KM.Module("Profession")
 -- The panel docked to the profession window: a "This recipe" card (money first) for the selected recipe and an
 -- "All crafts" table of every recipe you know, with the Buy mats / Use my mats switch in its header.
 -- Our own frame, parented to UIParent and anchored beside the game's window; it never touches that window.
+-- 2.20.0: placed through UI.Dock (Core/Dock.lua): it steps past other addons' panels on the window's edge (not only
+-- the window's own side tabs), can be dragged anywhere (KingMakerDB.ui.docks.profession) so it stops following the
+-- window, and Dock or a double-click puts it back.
 
 local UI = KM.UI
 local C = UI.C
@@ -13,7 +16,7 @@ local LINES = 12                    -- money lines on the card
 local TOOLBAR, FOOTER = 32, 24      -- All crafts: the search row above the table, the price-age line under it
 local DASH = "|cff808080-|r"
 
-local panel, body, tabs, modeTabs, collapseBtn, summary, emptyFS
+local panel, body, tabs, modeTabs, collapseBtn, summary, emptyFS, dock
 local card, all = {}, {}
 local lastKey, elapsed = nil, 0
 ns.ui = { card = card, all = all } -- for the tests
@@ -308,7 +311,17 @@ local function build()
     summary:Hide()
     collapseBtn = UI.Button(panel, "-", 20, 20, function() setCollapsed(not ns.db.collapsed) end)
     collapseBtn:SetPoint("TOPRIGHT", -6, -5)
-    UI.Tip(collapseBtn, "Collapse or expand the King Maker panel.")
+    UI.Tip(collapseBtn, function(tt)
+        tt:AddLine("Collapse or expand the King Maker panel.", 1, 1, 1)
+        tt:AddLine(UI.DOCK_HINT, 0.7, 0.7, 0.7, true)
+    end)
+    dock = UI.Dock(panel, {
+        key = "profession", gap = 4, button = { x = -30, y = -5, w = 36 },
+        target = function() local _, f = ns.Active(); return f end,
+        side = function() return ns.db.side end,
+        onPlace = function(d) summary:SetWidth(W - 126 - (d:IsFree() and 40 or 0)) end,
+    })
+    ns.dock = dock
 
     body = CreateFrame("Frame", nil, panel)
     body:SetPoint("TOPLEFT", 0, -HEAD)
@@ -588,57 +601,19 @@ end
 -- Showing, placing
 ---------------------------------------------------------------------------
 
--- How far things stick out past the window's right (or left) edge: the profession window's side tabs and help
--- button hang outside it. Checks the window's own children and frames parented to UIParent that sit against that
--- edge; capped so a stray wide frame can't push the panel off the screen.
-local function outer(r, side, edge) return side == "left" and (edge - (r:GetLeft() or edge)) or ((r:GetRight() or edge) - edge) end
-local function besideEdge(r, f, side)
-    local top, bottom = f:GetTop(), f:GetBottom()
-    local rt, rb, rl, rr = r:GetTop(), r:GetBottom(), r:GetLeft(), r:GetRight()
-    if not (top and bottom and rt and rb and rl and rr) then return false end
-    if rb > top or rt < bottom or (rr - rl) > 120 then return false end
-    if side == "left" then return rr >= f:GetLeft() - 4 and rr <= f:GetLeft() + 40 end
-    return rl <= f:GetRight() + 4 and rl >= f:GetRight() - 40
-end
+-- How far the panel steps out past the window's edge to clear its side tabs and other addons' panels (Core/Dock.lua).
 function ns.Overhang(f, side)
-    if not (f.GetRight and f:GetRight() and f:GetLeft()) then return 0 end
-    local edge = side == "left" and f:GetLeft() or f:GetRight()
-    local most = 0
-    local function look(r, deep)
-        if r == panel or (r.IsForbidden and r:IsForbidden()) or not (r.IsShown and r:IsShown()) then return end
-        local o = outer(r, side, edge)
-        if o > most and o <= 120 then most = o end
-        if deep and r.GetChildren then for _, c in ipairs({ r:GetChildren() }) do look(c, false) end end
-    end
-    -- one frame that can't be read (forbidden, or no position yet) is skipped, never an error
-    local function try(c, deep, check)
-        pcall(function()
-            if c.IsForbidden and c:IsForbidden() then return end
-            if check and not (c ~= f and c ~= panel and c.IsShown and c:IsShown() and besideEdge(c, f, side)) then return end
-            look(c, deep)
-        end)
-    end
-    if f.GetChildren then for _, c in ipairs({ f:GetChildren() }) do try(c, true) end end
-    if UIParent and UIParent.GetChildren then
-        for _, c in ipairs({ UIParent:GetChildren() }) do try(c, true, true) end
-    end
-    return math.floor(most + 0.5)
+    if panel then return KM.DockClearance(f, side, panel) end
+    return KM.DockClearance(f, side, f, 0)
 end
 
 function ns.Place()
     if not panel then return end
     local _, f = ns.Active()
     if not f then return end
-    panel:ClearAllPoints()
-    local ok, over = pcall(ns.Overhang, f, ns.db.side == "left" and "left" or "right")
-    local gap = 4 + (ok and over or 0)
-    if ns.db.side == "left" then
-        panel:SetPoint("TOPRIGHT", f, "TOPLEFT", -gap, 0)
-    else
-        panel:SetPoint("TOPLEFT", f, "TOPRIGHT", gap, 0)
-    end
     local h = (f.GetHeight and f:GetHeight()) or MIN_H
     panel:SetHeight(ns.db.collapsed and HEAD or math.max(MIN_H, math.min(MAX_H, h)))
+    dock:Place()
     if f.GetFrameStrata then panel:SetFrameStrata(f:GetFrameStrata() or "MEDIUM") end
     if f.GetFrameLevel then panel:SetFrameLevel((f:GetFrameLevel() or 1) + 10) end
 end
@@ -649,11 +624,9 @@ function ns.ShowPanel()
     if not a then return end
     build()
     lastKey = a:current()
-    ns.Place()
     panel:Show()
+    ns.Place() -- and again a moment later, once the window's side tabs and other panels are up (Dock:Place)
     ns.Refresh()
-    -- the window's side tabs can appear a moment after it does: place again once they're up
-    if C_Timer and C_Timer.After then C_Timer.After(0.2, function() if panel:IsShown() then ns.Place() end end) end
 end
 
 function ns.HidePanel()

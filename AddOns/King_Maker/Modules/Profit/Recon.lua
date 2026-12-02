@@ -67,9 +67,10 @@ function ns.InTransit(pool, id)
     return n
 end
 
-function ns.Owned(pool, id)
+-- places: InventoryKing.GetPlaces(id) when the caller already has it (Holding).
+function ns.Owned(pool, id, places)
     if not (InventoryKing and InventoryKing.GetPlaces) then return nil end
-    local places = KM.Safe(InventoryKing.GetPlaces, id)
+    places = places or KM.Safe(InventoryKing.GetPlaces, id)
     if not places then return nil end
     local total = 0
     for who, p in pairs(places) do
@@ -193,16 +194,32 @@ function ns.Busy()
     return false
 end
 
+local RECON_BATCH = 40     -- items reconciled per frame (2.20: a login's worth no longer lands in one frame)
+
+-- Puts an item back on the list (a window opened while the batches ran): a first sighting's place wins.
+local function remark(key, how)
+    if how ~= true or not marked[key] then marked[key] = how end
+end
+
 local function runMarked()
     scheduled = false
     if not (ns.db and ns.db.start) then return end
     if ns.Busy() then return end                                  -- runs again when they close
-    local list = marked
+    local list = {}
+    for key, how in pairs(marked) do list[#list + 1] = { key, how } end
     marked = {}
-    for key, how in pairs(list) do
+    if #list == 0 then return end
+    local function one(x)
+        local key, how = x[1], x[2]
+        if ns.Busy() then remark(key, how); return end            -- picked up again when it closes
         local pool, id = key:match("^(.*)|(%d+)$")
         if pool then KM.Safe(ns.Reconcile, pool, tonumber(id), how ~= true and how or nil) end
     end
+    if #list <= RECON_BATCH or not ns.Background then
+        for _, x in ipairs(list) do one(x) end
+        return
+    end
+    ns.Background(list, one, function() if next(marked) and not ns.Busy() then ns.Schedule() end end, RECON_BATCH)
 end
 
 function ns.Schedule()
@@ -220,16 +237,25 @@ end
 
 function ns.Pending() local n = 0 for _ in pairs(marked) do n = n + 1 end return n end
 
--- Every item with open lots or recent closures, everywhere (the login pass).
+-- Every item with open lots or recent closures, everywhere (the login pass). 2.20: the replays run a batch per frame
+-- (ns.Background), then the reconcile is scheduled.
 function ns.MarkAll()
+    local list = {}
     for pool, p in pairs(ns.db.pools) do
-        for id in pairs(p.items) do
-            local r = ns.Replay(pool, id)
-            if ns.OpenQ(r) > 0 or ns.RecentGoneQ(r) > 0 then marked[pool .. "|" .. id] = marked[pool .. "|" .. id] or true end
-        end
+        for id in pairs(p.items) do list[#list + 1] = { pool, id } end
         for _, id in ipairs(ns.OwnedIDs(pool)) do marked[pool .. "|" .. id] = marked[pool .. "|" .. id] or true end
     end
-    ns.Schedule()
+    local function one(x)
+        local pool, id = x[1], x[2]
+        local r = ns.Replay(pool, id)
+        if ns.OpenQ(r) > 0 or ns.RecentGoneQ(r) > 0 then marked[pool .. "|" .. id] = marked[pool .. "|" .. id] or true end
+    end
+    if not ns.Background then
+        for _, x in ipairs(list) do one(x) end
+        ns.Schedule()
+        return
+    end
+    ns.Background(list, one, function() ns.Schedule() end)
 end
 
 local PLACES = { "bags", "bank", "mail" }

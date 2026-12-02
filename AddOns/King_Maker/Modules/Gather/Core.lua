@@ -40,14 +40,26 @@ end
 ---------------------------------------------------------------------------
 
 -- Turns "(Thorium)", "small thorium vein", "Thorium Ore" into a known key.
+-- The answer depends only on the text (the known list is fixed), so it's kept per text: the pins ask for every
+-- node's colour, and the same few dozen names come up over and over.
+local lookupCache, lookupCount = {}, 0
 function ns.LookupKnown(text)
     if not text or text == "" then return nil end
-    local s = text:lower()
-    for _, key in ipairs(ns.KNOWN_KEYS) do
-        if s:find(key, 1, true) then
-            return key, ns.KNOWN[key]
+    local hit = lookupCache[text]
+    if hit == nil then
+        hit = false
+        local s = text:lower()
+        for _, key in ipairs(ns.KNOWN_KEYS) do
+            if s:find(key, 1, true) then
+                hit = key
+                break
+            end
         end
+        if lookupCount >= 2000 then wipe(lookupCache); lookupCount = 0 end -- odd texts (typed filters) can't pile up
+        lookupCache[text] = hit
+        lookupCount = lookupCount + 1
     end
+    if hit then return hit, ns.KNOWN[hit] end
     return nil
 end
 
@@ -221,18 +233,36 @@ function ns.DeleteProfile(name)
     return true
 end
 
+-- The "only these names" filter, parsed once per text: { { want = "thorium", known = "thorium" }, ... }
+-- (known: the known name lower-cased, or false), or nil when it's empty and every name shows.
+local onlyText, onlyList
+local function parseOnly(text)
+    if text == onlyText then return onlyList end
+    onlyText, onlyList = text, nil
+    if text and not text:match("^%s*$") then
+        onlyList = {}
+        for want in text:gmatch("[^,]+") do
+            want = want:lower():gsub("^%s+", ""):gsub("%s+$", "")
+            if want ~= "" then
+                local _, known = ns.LookupKnown(want)
+                table.insert(onlyList, { want = want, known = known and known[2]:lower() or false })
+            end
+        end
+    end
+    return onlyList
+end
+
 -- Does the active profile want this node on the map?
 function ns.Visible(node)
     local s = ns.S()
     if not s.show[node.t] then return false end
     if node.from and not s.showShared then return false end
-    if not s.only or s.only:match("^%s*$") then return true end
+    local wants = parseOnly(s.only)
+    if not wants then return true end
     local name = node.n and node.n:lower()
     if not name then return false end
-    for want in s.only:gmatch("[^,]+") do
-        want = want:lower():gsub("^%s+", ""):gsub("%s+$", "")
-        local key, known = ns.LookupKnown(want)
-        if want ~= "" and (name == want or (known and name == known[2]:lower()) or name:find(want, 1, true)) then
+    for _, w in ipairs(wants) do
+        if name == w.want or (w.known and name == w.known) or name:find(w.want, 1, true) then
             return true
         end
     end
@@ -266,14 +296,53 @@ local function findNear(mapID, t, x, y)
 end
 
 -- Deleted spots are remembered so guild sync doesn't bring them back.
--- Returns the remembered spot.
+-- Lookups go through an index per zone (positions in the list, by type, in a grid of merge-distance cells), built
+-- the first time a zone is asked about and dropped whenever its list changes, so a sync batch doesn't walk the
+-- whole list per marker. The saved list (also counted in the sync fingerprint) is untouched.
+local deletedIndex = {} -- mapID -> { list = the saved list it was built from, n = its length, cells = { [key] = { pos, ... } } }
+
+local function cellOf(v) return math.floor(v / MERGE_DISTANCE) end
+local function cellKey(t, cx, cy) return t .. ":" .. cx .. ":" .. cy end
+
+local function indexFor(mapID)
+    local list = ns.db.deleted[mapID]
+    if not list then deletedIndex[mapID] = nil return nil end
+    local ix = deletedIndex[mapID]
+    if ix and ix.list == list and ix.n == #list then return ix end
+    ix = { list = list, n = #list, cells = {} }
+    for i, d in ipairs(list) do
+        local k = cellKey(d.t, cellOf(d.x), cellOf(d.y))
+        local cell = ix.cells[k]
+        if not cell then cell = {}; ix.cells[k] = cell end
+        table.insert(cell, i)
+    end
+    deletedIndex[mapID] = ix
+    return ix
+end
+
+local function dropIndex(mapID) deletedIndex[mapID] = nil end
+
+-- Returns the remembered spot (the first match in the list, as a plain walk would find).
 local function isDeleted(mapID, t, x, y)
-    for _, d in ipairs(ns.db.deleted[mapID] or {}) do
-        if d.t == t and math.abs(d.x - x) <= MERGE_DISTANCE and math.abs(d.y - y) <= MERGE_DISTANCE then
-            return d
+    local ix = indexFor(mapID)
+    if not ix then return nil end
+    local list, best = ix.list, nil
+    local cx, cy = cellOf(x), cellOf(y)
+    for i = cx - 1, cx + 1 do
+        for j = cy - 1, cy + 1 do
+            local cell = ix.cells[cellKey(t, i, j)]
+            if cell then
+                for _, pos in ipairs(cell) do
+                    local d = list[pos]
+                    if d and (not best or pos < best) and d.t == t and math.abs(d.x - x) <= MERGE_DISTANCE
+                        and math.abs(d.y - y) <= MERGE_DISTANCE then
+                        best = pos
+                    end
+                end
+            end
         end
     end
-    return nil
+    return best and list[best] or nil
 end
 
 -- Two people who marked the same node have slightly different coordinates. When one hears of the other's, both
@@ -286,6 +355,7 @@ local function settle(spot, x, y)
 end
 
 local function forget(mapID, node)
+    dropIndex(mapID)
     ns.db.deleted[mapID] = ns.db.deleted[mapID] or {}
     table.insert(ns.db.deleted[mapID], { t = node.t, x = node.x, y = node.y })
 end
@@ -293,6 +363,7 @@ end
 local function unforget(mapID, node)
     local list = ns.db.deleted[mapID]
     if not list then return end
+    dropIndex(mapID)
     for i = #list, 1, -1 do
         local d = list[i]
         if d.t == node.t and d.x == node.x and d.y == node.y then table.remove(list, i) end
@@ -304,6 +375,7 @@ end
 local function clearDeletedNear(mapID, t, x, y)
     local list = ns.db.deleted[mapID]
     if not list then return end
+    dropIndex(mapID)
     for i = #list, 1, -1 do
         local d = list[i]
         if d.t == t and math.abs(d.x - x) <= MERGE_DISTANCE and math.abs(d.y - y) <= MERGE_DISTANCE then
@@ -347,7 +419,7 @@ function ns.AddNode(mapID, x, y, t, name, quiet, itemID)
             node.n, node.item = display, item
             if not quiet then KM.Print(ns, "Updated marker to " .. display .. " at " .. fmtCoords(node.x, node.y)) end
             if ns.ShareNode then ns.ShareNode(mapID, node) end
-            ns.Refresh()
+            ns.RefreshNode(mapID, node) -- only this marker's pins change
             return node, "named"
         end
         node.count = (node.count or 1) + 1
@@ -365,7 +437,7 @@ function ns.AddNode(mapID, x, y, t, name, quiet, itemID)
     table.insert(undoStack, { kind = "add", mapID = mapID, node = node })
     KM.Print(ns, "Added " .. ns.TYPES[t].label .. (display and (": " .. display) or "") ..
         " in " .. ns.MapName(mapID) .. " at " .. fmtCoords(x, y))
-    ns.Refresh()
+    ns.RefreshNode(mapID, node) -- adds this marker's pins; the others stay as they are
     return node, "added"
 end
 
@@ -391,7 +463,9 @@ function ns.MergeShared(mapID, t, x, y, name, from, force, itemID)
     local gone = isDeleted(mapID, t, x, y)
     if gone then
         if not force then
+            local ox, oy = gone.x, gone.y
             settle(gone, x, y)
+            if gone.x ~= ox or gone.y ~= oy then dropIndex(mapID) end -- it may sit in another cell now
             return false
         end
         clearDeletedNear(mapID, t, x, y)
@@ -405,15 +479,18 @@ function ns.MergeShared(mapID, t, x, y, name, from, force, itemID)
             local _, known = ns.LookupKnown(name)
             node.n = known and known[2] or name
             node.item = known and known[3] or itemID
+            if ns.PinsChanged then ns.PinsChanged(mapID, node) end
         end
         return false
     end
     local _, known = ns.LookupKnown(name)
     ns.db.nodes[mapID] = list or {}
-    table.insert(ns.db.nodes[mapID], {
+    local node = {
         t = t, n = known and known[2] or name, item = known and known[3] or itemID,
         x = x, y = y, ts = time(), count = 1, from = from,
-    })
+    }
+    table.insert(ns.db.nodes[mapID], node)
+    if ns.PinsChanged then ns.PinsChanged(mapID, node) end
     return true
 end
 
@@ -426,7 +503,7 @@ function ns.RemoveNode(mapID, node)
     if not detach(mapID, node) then return false end
     table.insert(undoStack, { kind = "remove", items = { { mapID = mapID, node = node } } })
     KM.Print(ns, "Deleted " .. describe(node) .. " at " .. fmtCoords(node.x, node.y) .. ". /gt undo brings it back.")
-    ns.Refresh()
+    ns.RefreshNode(mapID, node) -- it's out of the list now, so this just takes its pins away
     return true
 end
 

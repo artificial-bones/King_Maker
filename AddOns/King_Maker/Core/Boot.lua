@@ -44,6 +44,7 @@ local function initCore()
     db.ui = db.ui or {}
     if db.ui.button == nil then db.ui.button = true end
     db.ui.collapsed = db.ui.collapsed or {}
+    db.ui.docks = db.ui.docks or {}                                 -- detached side panels' spots (Dock.lua)
     db.ui.buttonAngle = db.ui.buttonAngle or 200
     if db.ui.crownBadge == nil then db.ui.crownBadge = true end
     if db.ui.versionNotice == nil then db.ui.versionNotice = true end -- a guildmate has a newer King Maker (Version.lua)

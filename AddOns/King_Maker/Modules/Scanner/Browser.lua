@@ -29,6 +29,16 @@ local list = {}
 local house = "faction" -- which auction house's prices the page shows
 local BUY, SELL = "Buy on neutral", "Sell on neutral" -- the neutral view's deal filters (sidebar and tiles)
 local FACTION_CUT, NEUTRAL_CUT = 0.95, 0.85
+local SEARCH_WAIT = 0.3 -- seconds after the last keystroke before the list follows the search box
+
+-- 2.20.0: the page used to count and sort every price on every redraw (each scan, guild batch and item name the
+-- game loaded), and count them again on every wheel tick. Now what it works out from the prices is kept until
+-- they change (ns.PricesRev) or what it shows does: the list by listKey, the counts and categories per version.
+-- Opening the page always works everything out afresh.
+local listKey, catKey, cats -- what the list and the categories were last built from
+local infoRev = 0           -- goes up when the game hands us an item's name (names sort, search and group the list)
+local counts = {}           -- house -> { rev, n, market, guild, buy, sell }
+local fresh = true          -- the page was (re)opened: forget what was kept
 
 local function prices() return ns.Book(house).prices end
 local function neutralShown() return API.HasNeutral() or (ns.AHOpen and ns.AHOpen() and KM.IsNeutralAH()) end
@@ -56,8 +66,10 @@ local function info(id)
         typeName, sub, icon, classID = itemType, itemSubType, tex, cls
     end
     name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or (GetItemInfo and GetItemInfo(id))
-    if not name and C_Item and C_Item.RequestLoadItemDataByID then
-        C_Item.RequestLoadItemDataByID(id) -- arrives as GET_ITEM_INFO_RECEIVED; the shell redraws the page
+    if not name then
+        KM.RequestItem(id) -- arrives as GET_ITEM_INFO_RECEIVED; the shell redraws the page
+    elseif not c.name then
+        infoRev = infoRev + 1
     end
     c.name = name
     c.icon = icon or c.icon
@@ -70,14 +82,31 @@ local function info(id)
     return c
 end
 
-local function count(h)
-    local n = 0
-    for _ in pairs(ns.Book(h or house).prices) do n = n + 1 end
-    return n
+-- How many prices a house has, with a market price, from a guildmate: counted once per prices version.
+local function priceStats(h)
+    h = h or house
+    local rev = ns.PricesRev()
+    local s = counts[h]
+    if s and s.rev == rev then return s end
+    s = { rev = rev, n = 0, market = 0, guild = 0 }
+    for _, pr in pairs(ns.Book(h).prices) do
+        s.n = s.n + 1
+        if pr.m then s.market = s.market + 1 end
+        if pr.from then s.guild = s.guild + 1 end
+    end
+    counts[h] = s
+    return s
 end
 
+local function count(h) return priceStats(h).n end
+-- (/sk status)
+function ns.PriceCount(h) return ns.db and count(h) or 0 end
+
 local function categories()
-    local seen, cats = {}, {}
+    local key = ns.PricesRev() .. ":" .. house .. ":" .. infoRev
+    if cats and catKey == key then return cats end
+    local seen
+    seen, cats = {}, {}
     for id in pairs(prices()) do
         local cat = info(id).cat or "Other"
         if not seen[cat] then seen[cat] = true; table.insert(cats, cat) end
@@ -85,6 +114,7 @@ local function categories()
     table.sort(cats)
     if house == "neutral" then table.insert(cats, 1, SELL); table.insert(cats, 1, BUY) end
     table.insert(cats, 1, "All")
+    catKey = ns.PricesRev() .. ":" .. house .. ":" .. infoRev
     return cats
 end
 
@@ -135,12 +165,8 @@ local function scanAge(t) return t and API.PriceAge(t) or "never" end
 
 -- The Prices known tooltip (this page and Home): where the prices came from.
 function ns.PricesKnownTip(tt)
-    local market, guild = 0, 0
-    for _, pr in pairs(ns.db.prices) do
-        if pr.m then market = market + 1 end
-        if pr.from then guild = guild + 1 end
-    end
-    local n = count()
+    local s = priceStats("faction")
+    local market, guild, n = s.market, s.guild, count()
     tt:AddLine("Every item you have an auction price for, from your own scans and your guildmates'. Yellow on Home when the last full scan is over a day old.", 1, 1, 1, true)
     tt:AddDoubleLine("With a market price", KM.Commas(market), 0.8, 0.8, 0.8, 1, 1, 1)
     tt:AddDoubleLine("Lowest buyout only", KM.Commas(n - market), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -152,12 +178,16 @@ local function refreshNeutralTiles(c)
     c.tiles[1]:Set("Neutral prices", KM.Commas(count("neutral")), nb.lastQuick and ("quick scan " .. API.PriceAge(nb.lastQuick)) or "no quick scan yet")
     c.tiles[2]:Set("Last neutral full scan", nb.lastDeep and API.PriceAge(nb.lastDeep) or "never",
         nb.lastDeep and "market prices from it" or "full scan at Gadgetzan, Booty Bay or Everlook", nb.lastDeep and C.text or C.dim)
-    local buy, sell = 0, 0
-    for id in pairs(nb.prices) do
-        local nv, fv = ns.Compare(id)
-        local d = deal(nv, fv)
-        if d == BUY then buy = buy + 1 elseif d == SELL then sell = sell + 1 end
+    local s = priceStats("neutral")
+    if not s.buy then
+        s.buy, s.sell = 0, 0
+        for id in pairs(nb.prices) do
+            local nv, fv = ns.Compare(id)
+            local d = deal(nv, fv)
+            if d == BUY then s.buy = s.buy + 1 elseif d == SELL then s.sell = s.sell + 1 end
+        end
     end
+    local buy, sell = s.buy, s.sell
     c.tiles[3]:Set(BUY, KM.Commas(buy), "cheaper than at home, after the cut", buy > 0 and C.good or C.dim)
     c.tiles[4]:Set(SELL, KM.Commas(sell), "pay more there, even after 15%", sell > 0 and C.accent or C.dim)
 end
@@ -187,8 +217,7 @@ local function refreshTiles(c)
     local stale = not deep or ns.Now() - deep > 86400
     c.tiles[2]:Set("Last full scan", deep and API.PriceAge(deep) or "never", stale and "over a day old: scan at the auction house" or "market prices are fresh",
         stale and C.warn or C.good)
-    local market = 0
-    for _, pr in pairs(ns.db.prices) do if pr.m then market = market + 1 end end
+    local market = priceStats("faction").market
     c.tiles[3]:Set("Market prices", KM.Commas(market), "from full scans")
     local s = ns.Stamp()
     local sub = not (IsInGuild and IsInGuild()) and "not in a guild"
@@ -262,9 +291,23 @@ local function refresh(c)
     c.table:SetShown(house ~= "neutral")
     c.ntable:SetShown(house == "neutral")
     local tbl = shownTable(c)
+    if fresh then
+        fresh = false
+        wipe(counts)
+        listKey, catKey, cats = nil, nil, nil
+    end
     refreshTiles(c)
     refreshCategories(c)
-    build(c.search:GetText(), tbl.sortKey, tbl.sortDesc)
+    -- The list is built again only when something it's made from changed; otherwise the rows just refill.
+    local text = c.search:GetText() or ""
+    local function key()
+        return table.concat({ ns.PricesRev(), house, category, text, tostring(tbl.sortKey), tostring(tbl.sortDesc), infoRev }, "\1")
+    end
+    if listKey ~= key() then
+        build(text, tbl.sortKey, tbl.sortDesc)
+        listKey = key()
+        ns.listBuilds = (ns.listBuilds or 0) + 1 -- (tests)
+    end
     tbl.emptyText = count() == 0 and (house == "neutral" and "No neutral prices yet. Scan at the auction house in Gadgetzan, Booty Bay or Everlook."
         or "No prices yet. Open the auction house and click Scan.")
         or (category == BUY or category == SELL) and "Nothing here: scan both auction houses to compare them."
@@ -296,8 +339,15 @@ local function buildPage(c)
     end
 
     -- Toolbar: search left, scans right.
+    -- The list follows the search box a moment after the last keystroke, not on every one.
+    local searchGen = 0
     c.search = UI.EditBox(c, 240, 24, "Search prices", function()
-        if c.table then c.table.offset = 0; refresh(c) end
+        searchGen = searchGen + 1
+        local gen = searchGen
+        C_Timer.After(SEARCH_WAIT, function()
+            if gen ~= searchGen then return end
+            if c.table then c.table.offset = 0; refresh(c) end
+        end)
     end)
     c.search:SetPoint("TOPLEFT", 0, -(TILE_H + 12))
     -- Faction AH / Neutral AH: only once there are neutral prices (or you're at a neutral auction house).
@@ -412,7 +462,7 @@ KM.RegisterPage({
         if house == "neutral" then return "The neutral auction house's prices against your faction's. Its cut is 15%." end
         return "Every auction price you or your guild have scanned. Market prices come from full scans."
     end,
-    build = buildPage, refresh = refresh,
+    build = buildPage, refresh = refresh, hide = function() fresh = true end,
 })
 
 API.RegisterCallback("Scanner_King_browser", function(event)
@@ -466,10 +516,12 @@ KM.RegisterSettings({ id = "scanner", label = "Scanner", order = 10, rows = {
     { type = "button", label = "Forget neutral prices", tip = "Clears every price from the neutral auction house. Your faction's prices stay.",
       func = function() SlashCmdList.SCANNERKING("neutral clear") end },
     { type = "header", label = "Guild" },
-    { type = "check", label = "Share prices with my guild", tip = "Your Trade Goods prices go to guildmates running King Maker after each scan; theirs come to you, and when you log in a guildmate online who holds a newer scan catches you up. The newest price wins.",
+    { type = "check", label = "Share prices with my guild", tip = "Your Trade Goods prices go to guildmates running King Maker after each scan; theirs come to you, and when you log in a guildmate online catches you up on every price since you were last caught up. The newest price wins.",
       get = function() return ns.db.sync.guild end, set = function(v) ns.db.sync.guild = v end },
     { type = "check", label = "Ask the guild for prices of what you loot", tip = "When something drops that you have no price for (or only one over 6 hours old), King Maker asks your guild for it: once a session per item, half a minute of drops in one small message. Grey items, quest items and items that bind when picked up are skipped.",
       get = function() return ns.db.sync.loot end, set = function(v) ns.db.sync.loot = v end },
+    { type = "check", label = "Ask the guild for prices of items I look at", tip = "When you look at an item (its tooltip) you have no price for, or only one over 6 hours old, King Maker asks your guild for it the same way: once a session per item, in small batches. Guildmates' full scans only reach you like this.",
+      get = function() return ns.db.sync.hover end, set = function(v) ns.db.sync.hover = v end },
     { type = "check", label = "Share my full scans (every item)", tip = "Also pass on every item of a full scan, not only Trade Goods and watched items. Off by default: a whole auction house is about 290 messages, so it takes a few minutes in the background.",
       get = function() return ns.db.sync.full end, set = function(v) ns.db.sync.full = v end },
     { type = "button", label = "Ask the guild for a newer scan", tip = "Done by itself when you log in: a guildmate online who holds a newer scan than yours sends you its prices.",

@@ -826,4 +826,69 @@ assert ev(L, 10940)[2] == "l" and ev(L, 10940)[7] in ("box", "de"), events(L, 10
 assert not KM.errorShown, last(L)
 print("FALLBACK OK")
 
+# --- 2.20: performance. One frame's summaries worked out once (cleared by any journal change), one inventory read per
+# holding, the login pass and the reconcile a batch per frame, other pools' replays let go, the bags read at most every
+# 0.2 s and never in combat, recipes looked up once per spell, and pending values filled only for items that loaded.
+L, KM, ns = load()
+L.globals().PNS = ns
+L.execute("RUN_TIMERS()")
+assert L.eval("PNS.Summary(0) == PNS.Summary(0)") and L.eval("PNS.Holdings() == PNS.Holdings()"), "one frame: worked out once"
+assert L.eval("PNS.Summary(0) ~= PNS.Summary(1)"), "keyed by its arguments"
+s0 = ns.Summary(0).held
+add(L, ns, 2589, "b", q=10, c=1000, v=1000)
+assert ns.Summary(0).held == s0 + 10, "a journal change clears the frame's results"
+assert ns.RawSummary and ns.RawSummary(0).held == s0 + 10
+# Holding asks Inventory where the item is once (Owned takes the same answer)
+L.execute("GP = 0; local real = InventoryKing.GetPlaces; InventoryKing.GetPlaces = function(id) GP = GP + 1; return real(id) end")
+ns.RawHolding(POOL, 2589)
+assert L.eval("GP") == 1, L.eval("GP")
+L, KM, ns = load()
+L.globals().PNS = ns
+L.execute("RUN_TIMERS()")
+for i in range(400):
+    add(L, ns, 20001 + i, "b", q=1, c=10, v=10)
+L.execute("RUN_TIMERS()")
+ns.MarkAll()
+assert ns.Pending() < 400, "the replays wait for the next frames"
+L.execute("local fn = table.remove(TIMERS, 1); fn()")            # one frame: one batch
+assert 0 < ns.Pending() < 400, ns.Pending()
+L.execute("RUN_TIMERS()")
+assert ns.Pending() == 0 and kinds(L, 20001)[-1] == "g" and kinds(L, 20400)[-1] == "g", (kinds(L, 20001), kinds(L, 20400))
+# another pool's replays go once nobody asked about them for a minute; yours stay
+ns.Replay(POOL, 20001)
+n = ns.CacheSize()
+ns.Replay("Elsewhere-Horde", 2589)
+assert ns.CacheSize() == n + 1
+L.execute("UPTIME = UPTIME + 61")
+ns.Replay(POOL, 20001)
+assert ns.CacheSize() == n, (ns.CacheSize(), n)
+# the bags: merged over 0.2 s, never read in combat (on leaving it), not on other spells' casts
+L.execute("SNAPS = 0; local real = PNS.BagSnapshot; PNS.BagSnapshot = function() SNAPS = SNAPS + 1; return real() end")
+L.execute("FIRE('BAG_UPDATE_DELAYED'); FIRE('BAG_UPDATE_DELAYED'); FIRE('BAG_UPDATE_DELAYED'); RUN_TIMERS()")
+assert L.eval("SNAPS") == 1, L.eval("SNAPS")
+L.execute("COMBAT = true; FIRE('BAG_UPDATE_DELAYED'); RUN_TIMERS()")
+assert L.eval("SNAPS") == 1, "nothing in combat"
+L.execute("COMBAT = false; FIRE('PLAYER_REGEN_ENABLED'); RUN_TIMERS()")
+assert L.eval("SNAPS") == 2, "read once combat ends"
+L.execute("FIRE('UNIT_SPELLCAST_START', 'player', 'c', 133); FIRE('UNIT_SPELLCAST_STOP', 'player', 'c', 133); RUN_TIMERS()")
+assert L.eval("SNAPS") == 2, "a spell that isn't a craft reads nothing"
+# recipes: one lookup per spell, misses too, until a recipe is learned
+L.execute("LOOK = 0; local real = PNS.LookupRecipe; PNS.LookupRecipe = function(s) LOOK = LOOK + 1; return real(s) end")
+L.execute("FIRE('UNIT_SPELLCAST_START', 'player', 'c', 134); FIRE('UNIT_SPELLCAST_START', 'player', 'c', 134)")
+assert L.eval("LOOK") == 1, L.eval("LOOK")
+L.execute("FIRE('NEW_RECIPE_LEARNED', 134); FIRE('UNIT_SPELLCAST_START', 'player', 'c', 134)")
+assert L.eval("LOOK") == 2, L.eval("LOOK")
+# a value that never loads isn't asked about on every other item's arrival
+add(L, ns, 30001, "b", q=1, c=100)
+assert any(k.split("|")[1] == "30001" for k in vals(L.eval("ProfitKingDB.pend")))
+L.execute("ASKED = 0")
+L.globals().KMT2 = KM
+L.execute("local real = KMT2.ItemValue; KMT2.ItemValue = function(id, ...) if id == 30001 then ASKED = ASKED + 1 end return real(id, ...) end")
+L.execute("FIRE('GET_ITEM_INFO_RECEIVED', 2589); RUN_TIMERS()")
+assert L.eval("ASKED") == 0 and any(k.split("|")[1] == "30001" for k in vals(L.eval("ProfitKingDB.pend")))
+L.execute('ITEM(30001, "Late Item", { quality = 1, class = 7, subclass = 5, sell = 40 }); FIRE("GET_ITEM_INFO_RECEIVED", 30001); RUN_TIMERS()')
+assert not any(k.split("|")[1] == "30001" for k in vals(L.eval("ProfitKingDB.pend"))), "filled once it loaded"
+assert not KM.errorShown, last(L)
+print("PERFORMANCE OK")
+
 print("profit: ok")

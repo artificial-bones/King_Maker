@@ -294,13 +294,15 @@ end
 -- Values filled in once an item loads
 ---------------------------------------------------------------------------
 
-function ns.FillPending()
+-- only: { [itemID] = true } to look at just those (2.20: the items whose info just arrived; an item that never loads
+-- isn't asked about again on every other item's arrival). nil: every pending one.
+function ns.FillPending(only)
     if not ns.db or #ns.db.pend == 0 then return end
     local keep = {}
     for _, key in ipairs(ns.db.pend) do
         local pool, id, evid = key:match("^(.*)|(%d+)|(%d+)$")
         id, evid = tonumber(id), tonumber(evid)
-        if id and KM.ItemValue(id) ~= nil then
+        if id and (not only or only[id]) and KM.ItemValue(id) ~= nil then
             ns.Edit(pool, id, evid, function(e)
                 if e.v == nil then
                     e.v = ns.ValueOf(id, e.q or 0)
@@ -321,6 +323,7 @@ end
 
 local MERCHANT = (Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Merchant) or 5
 local infoSoon = false
+local arrived, arrivedAll = {}, false   -- items whose info came in since the last fill (all: an event without an id)
 local f = CreateFrame("Frame")
 KM.Register(f, "PLAYER_LOGIN", "PLAYER_MONEY", "BAG_UPDATE_DELAYED", "MERCHANT_SHOW", "MERCHANT_CLOSED",
     "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "GET_ITEM_INFO_RECEIVED",
@@ -340,6 +343,7 @@ f:SetScript("OnEvent", function(_, event, a1)
         end
         C_Timer.After(5, function()
             if not ns.db.start then KM.Safe(ns.FirstRun) end
+            KM.Safe(ns.FillPending)                                              -- anything that loaded meanwhile
             C_Timer.After(5, function() KM.Safe(ns.MarkAll) end)                 -- the login pass (+10 s)
             C_Timer.After(25, function()                                         -- folding (+30 s, once a day)
                 if KM.Now() - (ns.db.lastFold or 0) > 86400 then KM.Safe(ns.FoldAll) end
@@ -362,9 +366,18 @@ f:SetScript("OnEvent", function(_, event, a1)
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
         if merchant then merchant.repaired = true end
     elseif event == "GET_ITEM_INFO_RECEIVED" then
+        if #ns.db.pend > 0 then
+            local id = tonumber(KM.Plain(a1))
+            if id then arrived[id] = true else arrivedAll = true end
+        end
         if #ns.db.pend > 0 and not infoSoon then
             infoSoon = true
-            C_Timer.After(0.5, function() infoSoon = false; KM.Safe(ns.FillPending) end)
+            C_Timer.After(0.5, function()
+                infoSoon = false
+                local only = not arrivedAll and arrived or nil
+                arrived, arrivedAll = {}, false
+                KM.Safe(ns.FillPending, only)
+            end)
         end
     end
 end)

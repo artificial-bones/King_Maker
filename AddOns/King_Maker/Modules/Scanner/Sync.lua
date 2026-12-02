@@ -23,7 +23,8 @@ local API = ns.API
 -- Deep Scan prices outside Trade Goods stay with you unless "Share my full scans" is on.
 --
 -- Messages (prefix ScannerKing1), at most 250 characters each:
---   "Q" + packed time         who has a scan newer than this?
+--   "Q" + packed time [+ packed time]  who has prices newer than this? (2.20.0: since I was last caught up, then the
+--                             newest scan I hold; older versions sent just their scan stamp)
 --   "C" + packed time + name  I'm catching this guildmate up (my scan is from this time)
 --   "N" + packed time         your scan is newer than mine (this time): send it
 --   "S" + packed time + name  the prices sent before this complete that guildmate's scan
@@ -218,6 +219,16 @@ local function setStamp(t, by)
     if t and t > ns.Stamp().t then ns.db.sync.stamp = { t = t, by = by } end
 end
 
+-- 2.20.0: db.sync.caught = server time the guild last caught you up to (the stamp of the last completed handoff).
+-- Your login question used to send your stamp, which your own scans move too: scan, log out, log back in, and every
+-- guildmate's scan from before yours was "older" and never came, even for items yours didn't cover. So tooltips
+-- showed mostly your own prices. Now the question asks for everything since you were last caught up (the last two
+-- days at most); the stamp still decides who answers and whose scan is the newest.
+function ns.Caught() return tonumber(ns.db.sync.caught) or 0 end
+local function setCaught(t)
+    if t and t > ns.Caught() then ns.db.sync.caught = t end
+end
+
 ---------------------------------------------------------------------------
 -- What goes out
 ---------------------------------------------------------------------------
@@ -320,8 +331,23 @@ local received, receivedFrom, summaryPending = {}, {}, false
 local pending, answerScheduled = {}, false -- items we'll answer a request for, unless someone beats us to it
 local stamps = {} -- sender -> { t, by } from their "S", for the summary line
 
-local function flushSummary()
+-- The pages redraw on PRICES_UPDATED. A guildmate catching you up whispers for minutes, a batch every 5 s, and
+-- every page redrawing that often was a stutter (2.20.0): PRICES_UPDATED goes out at most every REFRESH_EVERY
+-- seconds while prices keep coming, and once more at the end (the "S" that completes a handoff, or the last batch).
+-- GUILD_PRICES (Price History records them) still goes out with every batch.
+local REFRESH_EVERY = 30
+local lastRefresh, refreshPending, flushGen = nil, false, 0
+
+local function firePrices()
+    refreshPending = false
+    lastRefresh = GetTime()
+    ns.Fire("PRICES_UPDATED")
+end
+
+local function flushSummary(final)
+    if not summaryPending then return end
     summaryPending = false
+    flushGen = flushGen + 1
     for who, n in pairs(receivedFrom) do
         local s = stamps[who]
         if s and s.by and s.by ~= "" and not KM.IsMe(s.by) then
@@ -334,7 +360,13 @@ local function flushSummary()
     local batch = received
     received, receivedFrom = {}, {}
     ns.Fire("GUILD_PRICES", batch)
-    ns.Fire("PRICES_UPDATED")
+    local now = GetTime()
+    if final or not lastRefresh or now - lastRefresh >= REFRESH_EVERY then
+        firePrices()
+    elseif not refreshPending then
+        refreshPending = true
+        C_Timer.After(REFRESH_EVERY - (now - lastRefresh), function() if refreshPending then firePrices() end end)
+    end
 end
 
 local function noteReceived(sender, id)
@@ -343,7 +375,8 @@ local function noteReceived(sender, id)
     receivedFrom[sender] = (receivedFrom[sender] or 0) + 1
     if not summaryPending then
         summaryPending = true
-        C_Timer.After(5, flushSummary)
+        local gen = flushGen
+        C_Timer.After(5, function() if gen == flushGen then flushSummary() end end)
     end
 end
 
@@ -359,6 +392,7 @@ local function merge(origin, e, sender)
     local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     ns.db.prices[e.id] = { p = e.p, m = e.m, q = e.q, t = e.t, from = origin,
                            d = (inst and select(6, inst(e.id)) ~= 7) or nil }
+    ns.PricesChanged()
     noteReceived(sender or origin, e.id)
 end
 
@@ -423,8 +457,23 @@ local function askLoot()
     local ids = {}
     for id in pairs(lootWant) do table.insert(ids, id) end
     wipe(lootWant)
-    if #ids == 0 or not enabled() or not ns.db.sync.loot then return end
+    if #ids == 0 or not enabled() or not (ns.db.sync.loot or ns.db.sync.hover) then return end
     API.RequestPrices(ids)
+end
+
+-- 2.20.0: an item you look at (its tooltip) with no price, or one over 6 hours old: asked about the same way, once a
+-- session, in the same 30-second batches. Prices of full scans only reach you this way (they aren't passed on unless
+-- the scanner shares full scans), so before this most gear showed only what you scanned yourself.
+function ns.WantPrice(id)
+    if not (id and ns.db and ns.db.sync.hover and enabled()) then return false end
+    if not wantsPrice(id) then return false end
+    lootAsked[id] = true
+    lootWant[id] = true
+    if not lootScheduled then
+        lootScheduled = true
+        C_Timer.After(LOOT_BATCH, askLoot)
+    end
+    return true
 end
 
 function ns.OnLoot(text)
@@ -465,15 +514,18 @@ local function broadcastNewer()
     if since and enabled() then sendSince(since, "GUILD", nil, true) end
 end
 
-local function onQuery(who, sender, theirs)
+-- theirs = since when they want prices (2.20.0: when they were last caught up; older versions send their stamp);
+-- held = the newest scan they hold (2.20.0, nil from older versions), for telling them theirs is newer.
+local function onQuery(who, sender, theirs, held)
     local mine = ns.Stamp().t
-    if mine > theirs + 60 then
-        if serving[who] then return end
+    if mine > theirs + 60 and not serving[who] then
         serving[who] = { sender = sender, since = theirs }
         -- fresher scans answer sooner: 1 s for a scan from the last hour, up to 5 s for older ones
         local age = math.min(4, (ns.Now() - mine) / 3600)
         C_Timer.After(1 + age + math.random(), function() serve(who) end)
-    elseif theirs > mine + 60 then
+    end
+    -- both can be true since 2.20.0: they're owed our prices and hold a newer scan than ours
+    if (held or theirs) > mine + 60 then
         -- they hold a newer scan than ours: tell them, and they send it to the guild once
         C_Timer.After(1 + math.random() * 3, function()
             if enabled() then enqueue("N" .. ns.PackNumber(mine), "WHISPER", sender) end
@@ -487,7 +539,7 @@ local function onMessage(text, sender)
     local kind, body = text:sub(1, 1), text:sub(2)
     if kind == "Q" then
         local nums = ns.UnpackNumbers(body)
-        if nums and nums[1] then onQuery(who, sender, nums[1]) end
+        if nums and nums[1] then onQuery(who, sender, nums[1], nums[2]) end
     elseif kind == "C" then
         -- someone claimed this asker; stand down unless our scan is clearly newer than theirs
         local t = body:match("^[0-9a-v]*[w-zA-Z+/]")
@@ -511,6 +563,9 @@ local function onMessage(text, sender)
             if by == "" then by = who end
             stamps[who] = { t = nums[1], by = by }
             setStamp(nums[1], by)
+            setCaught(nums[1]) -- a handoff finished: we hold everything it had up to its scan
+            -- the end of a catch-up: what came in shows now, not at the next 5 s batch or 30 s redraw
+            if summaryPending then flushSummary(true) elseif refreshPending then firePrices() end
         end
     elseif kind == "H" then
         -- a guildmate on an older version logging in: whisper what we have, once a minute at most
@@ -550,9 +605,10 @@ local function onMessage(text, sender)
     end
 end
 
--- Asks who holds a newer scan than ours (at login, and with /sk sync pull).
+-- Asks the guild for what came in since we were last caught up (at login, and with /sk sync pull), and says
+-- which scan we hold so a guildmate behind us can ask for it. Older versions read only the first number.
 function ns.AskNewest()
-    if enabled() then enqueue("Q" .. ns.PackNumber(ns.Stamp().t), "GUILD") end
+    if enabled() then enqueue("Q" .. ns.PackNumber(ns.Caught()) .. ns.PackNumber(ns.Stamp().t), "GUILD") end
 end
 
 local f = CreateFrame("Frame")

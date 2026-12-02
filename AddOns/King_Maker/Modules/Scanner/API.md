@@ -28,6 +28,7 @@ ScannerKing.GetMarketPrice(itemID) -- market price from a Deep Scan (or the lowe
 ScannerKing.GetAllPrices()        -- { [itemID] = { p = copper, t = time, q = quantity, from = guildmate,
                                   --                m = market price, n = auctions } } (read only)
 ScannerKing.LastScan()            -- server time of the last scan that covered Trade Goods
+ScannerKing.PricesVersion()       -- (2.20.0) a number that goes up whenever any price changes: cache work on it
 ScannerKing.LastDeepScan()        -- server time of the last Deep Scan (full scan)
 
 -- King Maker has one Scan button (2.1). It calls SmartScan; the rest are the parts it is made of.

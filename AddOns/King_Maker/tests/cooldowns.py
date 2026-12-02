@@ -261,6 +261,17 @@ assert me().pick.transmute is None, "picking the best clears the pick"
 L.execute("MarketKingDB.mode = 'farm'")
 assert ns.Value(18560).profit == ns.Value(18560).farmGain and ns.Value(18560).buyProfit == 18500
 L.execute("MarketKingDB.mode = 'buy'")
+# 2.20: values and choices once a frame (per mode); a choice's numbers are its own copy, so one character's
+# Dedicated Study below 300 never blanks another's
+L.globals().CDNS = ns
+assert L.eval("CDNS.Value(18560) == CDNS.Value(18560)") and L.eval("CDNS.Choices('Jay-Forever', 'transmute') == CDNS.Choices('Jay-Forever', 'transmute')")
+assert L.eval("CDNS.Choices('Jay-Forever', 'transmute')[1] ~= CDNS.Value(CDNS.Choices('Jay-Forever', 'transmute')[1].spell)")
+# cooldown events (every global cooldown) read the timers once per burst
+L.execute("READS = 0; REAL_READ = CDNS.ReadAll; CDNS.ReadAll = function(...) READS = READS + 1; return REAL_READ(...) end")
+L.execute("FIRE('SPELL_UPDATE_COOLDOWN'); FIRE('SPELL_UPDATE_COOLDOWN'); FIRE('BAG_UPDATE_COOLDOWN'); RUN_TIMERS()")
+assert L.eval("READS") == 1, L.eval("READS")
+assert ns.SPELL_READ_EVERY == 2
+L.execute("CDNS.ReadAll = REAL_READ")
 print("MONEY OK")
 
 # --- 14. idle --------------------------------------------------------------------------------------------------------

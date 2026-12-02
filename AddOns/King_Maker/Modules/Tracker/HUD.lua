@@ -379,11 +379,13 @@ local function create()
         "A session starts by itself after a few kills, nodes or catches within five minutes.")
 end
 
+local widgets -- everything hideAll hides besides the rows (made once)
 local function hideAll()
     for i = 1, #rows do rows[i]:Hide() end
     used, y = 0, 0
-    for _, w in ipairs({ big, gphFS, paceFS, unpricedFS, split, legend, spark, countsFS, footer, btnPause, btnStop,
-        btnSplit, btnStart, btnLedger, autoCheck.frame, headHit, splitHit }) do w:Hide() end
+    widgets = widgets or { big, gphFS, paceFS, unpricedFS, split, legend, spark, countsFS, footer, btnPause, btnStop,
+        btnSplit, btnStart, btnLedger, autoCheck.frame, headHit, splitHit }
+    for _, w in ipairs(widgets) do w:Hide() end
 end
 
 local function buttons(s)
@@ -408,14 +410,19 @@ local function counts(s, t, extra)
     place(countsFS, 14, 2)
 end
 
+-- The All tab's two rates (also refreshed on their own by the 1 s clock).
+local function rateTexts(t)
+    gphFS:SetText(t.gph and (KM.Money(t.gph) .. " /hr") or "|cff808080- /hr|r")
+    paceFS:SetText(t.pace and ("recent 10 min: " .. KM.Money(t.pace, true) .. "/hr") or "")
+end
+
 local function drawAll(s, t)
     big:SetText(KM.Money(t.value))
     place(big, 20, 2)
     gphFS:ClearAllPoints(); gphFS:SetPoint("TOPRIGHT", content, "TOPRIGHT", -2, -2); gphFS:Show()
-    gphFS:SetText(t.gph and (KM.Money(t.gph) .. " /hr") or "|cff808080- /hr|r")
     local np = 0
     for _, it in pairs(s.items) do if it.np then np = np + 1 end end
-    paceFS:SetText(t.pace and ("recent 10 min: " .. KM.Money(t.pace, true) .. "/hr") or "")
+    rateTexts(t)
     unpricedFS:SetText(np > 0 and (np .. " item" .. (np == 1 and "" or "s") .. " unpriced") or "")
     unpricedFS:ClearAllPoints(); unpricedFS:SetPoint("TOPRIGHT", content, "TOPRIGHT", -2, y); unpricedFS:Show()
     place(paceFS, 14, 2)
@@ -562,8 +569,20 @@ local function compact(c)
     return KM.Money(c)
 end
 
+local FULL_EVERY = 15  -- seconds: while running, the 1 s clock redraws the whole box this often (per-hour counts)
+local lastFull = 0     -- GetTime() of the last full redraw
+local drawnTab         -- the tab drawn last ("all", "mobs", "gathering"), nil when folded or idle
+
+local function titleParts(s, t)
+    local title, _, short = titleFor(s)
+    frame:SetTitleParts(title, ns.Clock(t.act), t.gph and (compact(t.gph) .. "/hr") or compact(t.value), short)
+end
+
 function ns.UpdateHUD()
     if not ns.db then return end
+    ns.hudDraws = (ns.hudDraws or 0) + 1 -- for the tests
+    lastFull = GetTime()
+    drawnTab = nil
     if not U().hud then
         if frame then frame:Hide() end
         return
@@ -579,7 +598,7 @@ function ns.UpdateHUD()
     frame:SetStatus(color)
     local t = s and ns.Totals(s)
     if s then
-        frame:SetTitleParts(title, ns.Clock(t.act), t.gph and (compact(t.gph) .. "/hr") or compact(t.value), short)
+        titleParts(s, t)
     else
         frame:SetTitleParts(title, nil, nil, short)
     end
@@ -593,14 +612,20 @@ function ns.UpdateHUD()
     elseif tab == "mobs" then drawMobs(s, t)
     elseif tab == "gathering" then drawGathering(s, t)
     else drawAll(s, t) end
+    drawnTab = s and tab or nil
     frame:SetBodyHeight(26 - y + 4)
 end
 
--- The 1 s clock: only the title while shown.
+-- The 1 s clock: only the title (clock, gold per hour) and the All tab's rates while shown. Loot, kills and clicks
+-- redraw the rest (ns.Changed); every FULL_EVERY seconds it all redraws anyway, for the per-hour counts.
 function ns.HUDTick()
     if not (frame and frame:IsShown()) then return end
     local s = ns.Live()
-    if s and s.state == "running" then ns.UpdateHUD() end
+    if not (s and s.state == "running") then return end
+    if GetTime() - lastFull >= FULL_EVERY then return ns.UpdateHUD() end
+    local t = ns.Totals(s)
+    titleParts(s, t)
+    if drawnTab == "all" then rateTexts(t) end
 end
 
 -- The one toggle every entry point uses (x, /farm, /fk mini, /gt ledger, the crown, the key, the page buttons).

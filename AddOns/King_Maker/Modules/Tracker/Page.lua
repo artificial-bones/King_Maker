@@ -623,6 +623,6 @@ KM.RegisterPage({
         return "Every farming session: what you looted, what it's worth and your gold per hour."
     end,
     badge = function() return ns.State() == "running" and "LIVE" or "" end,
-    build = build, refresh = refresh,
+    build = build, refresh = function(c) ns.CacheValues(refresh, c) end, -- each session valued once per redraw
     resize = function() KM.Refresh("farming") end,
 })

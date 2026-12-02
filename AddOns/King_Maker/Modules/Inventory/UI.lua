@@ -168,7 +168,8 @@ local function refreshOverview()
     end
     peakFS:SetText(top > 1 and ("peak " .. ns.Gold(top)) or "")
 
-    local list = ns.Characters()
+    local list = {}
+    for i, c in ipairs(ns.Characters()) do list[i] = c end   -- the table sorts its list: not the frame's shared one
     charTable.total = w.total
     charTable.emptyText = "Nothing yet: log in on each of your characters, and open their bank once."
     charTable:SetRows(list)

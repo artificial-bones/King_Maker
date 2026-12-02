@@ -13,6 +13,12 @@ local C = UI.C
 -- The search box looks for mobs, or (switched to Items) for items: pick an item and the list becomes every mob
 -- that drops it, highest level first.
 -- Also here: the crown's quick actions and tooltip line, the Home tile and the Settings section.
+--
+-- 2.20.0: the list and the zone list on the left go through every mob QuestieDB knows (thousands), so they're built
+-- only when something they show changed (listKey/sideKey: the data revision ns.Refresh bumps, the tab, search, sort,
+-- filters, level, zone, favorites, the last auction scan). Any other redraw (an item name arriving, a scan's
+-- progress, another page's refresh) just refills the rows on screen. Before, each of those rebuilt everything, and
+-- building asks the game for item info, whose arrival redrew the page again: the page kept itself busy.
 
 local SIDE_W, SIDE_H, SIDE_ROWS = 150, 22, 20
 local TOP = -66                       -- where the sidebar and list start
@@ -30,6 +36,13 @@ local view = "list"
 local searchMode = "mobs"   -- what the search box looks for: "mobs" or "items"
 local hunt                  -- itemID: the list shows every mob that drops it
 local mode = "mobs"         -- what the list shows: "mobs", "items" (search results) or "hunt"
+local dataRev = 0           -- bumped by ns.Refresh (kills, loot, guild data, QuestieDB ready): the data changed
+local listKey, sideKey, sideCache
+local DATA_THROTTLE = 3     -- seconds: while the page is open, data changes rebuild the list at most this often
+local dataPending = false
+local SEARCH_WAIT = 0.3     -- seconds of no typing before an item search runs
+local searchWait            -- a token while typed item-search text waits; the list keeps the text it was built with
+local builtSearch = ""      -- the search text the list was last built with
 
 -- Column sets, one table each; the one for the current mode is shown.
 local COLUMNS = {
@@ -115,9 +128,15 @@ local function mobEntry(id)
     return { id = id, info = info, name = info.name, v = kills > 0 and ns.Value(id) or { kills = 0 } }
 end
 
-local function build()
+-- The search text the list goes by: what's typed, except while an item search waits for typing to pause.
+local function searchText()
+    if searchWait then return builtSearch end
+    return search and search:GetText() or ""
+end
+
+local function buildList()
     wipe(list)
-    local text = (search and search:GetText() or ""):lower()
+    local text = searchText():lower()
     if searchMode == "items" and text ~= "" then
         mode = "items"
         for _, r in ipairs(ns.SearchItems(text, ITEM_RESULTS)) do
@@ -165,6 +184,16 @@ local function build()
     end)
 end
 
+-- Builds the list with each mob's numbers worked out once (Mobs.lua's build cache), dropped afterwards.
+local function build()
+    ns.listBuilds = (ns.listBuilds or 0) + 1 -- for the tests
+    builtSearch = searchText()
+    ns.CacheBegin()
+    local ok, err = pcall(buildList)
+    ns.CacheEnd()
+    if not ok then error(err, 0) end
+end
+
 function ns.CurrentList() return list end
 function ns.CurrentMode() return mode end
 
@@ -172,7 +201,7 @@ function ns.CurrentMode() return mode end
 -- Left side
 ---------------------------------------------------------------------------
 
-local function sideEntries()
+local function sideEntriesRaw()
     local entries = {
         { key = "best", label = "Best farms" },
         { key = "fav", label = STAR_TEXT .. " Favorites" },
@@ -195,8 +224,15 @@ local function sideEntries()
     return entries
 end
 
+local function sideEntries()
+    ns.sideBuilds = (ns.sideBuilds or 0) + 1 -- for the tests
+    return sideEntriesRaw()
+end
+
 local function refreshSide()
-    local entries = sideEntries()
+    local key = dataRev .. "|" .. tostring(ns.QuestieReady())
+    if key ~= sideKey or not sideCache then sideCache, sideKey = sideEntries(), key end
+    local entries = sideCache
     sideOffset = math.max(0, math.min(sideOffset, #entries - SIDE_ROWS))
     for i, b in ipairs(sideButtons) do
         local e = entries[i + sideOffset]
@@ -215,7 +251,7 @@ end
 
 function ns.SelectTab(key)
     if not page then return end
-    tab, hunt = key, nil
+    tab, hunt, searchWait = key, nil, nil
     search:SetText("")
     search:ClearFocus()
     if key == "best" then sortBy, sortDesc = "gold", true
@@ -227,7 +263,7 @@ end
 -- Every mob that drops this item, highest level first.
 function ns.HuntItem(item)
     if not page then return end
-    hunt = item
+    hunt, searchWait = item, nil
     sortBy, sortDesc = "level", true
     search:SetText("")
     search:ClearFocus()
@@ -241,7 +277,7 @@ function ns.API.ShowItem(item)
 end
 
 local function setSearchMode(m)
-    searchMode = m
+    searchMode, searchWait = m, nil
     searchModeBtn:SetLabel(m == "items" and "Items" or "Mobs")
     searchModeBtn:SetActive(m == "items")
     search.hint:SetText(m == "items" and "Search items (or shift-click a link)" or "Search mobs")
@@ -334,8 +370,22 @@ local function footerText()
     end
 end
 
+-- Everything the list depends on, as one string: when it's unchanged the list built last time still holds.
+local function count(t) local n = 0; for _ in pairs(t or {}) do n = n + 1 end; return n end
+local function currentListKey()
+    local f = {}
+    for k, v in pairs(ns.db.filter) do f[#f + 1] = tostring(k) .. "=" .. tostring(v) end
+    table.sort(f)
+    local sk = ScannerKing and ScannerKing.LastScan and KM.Safe(ScannerKing.LastScan)
+    return table.concat({ dataRev, tab, searchMode, searchText(), tostring(hunt), tostring(sortBy),
+        tostring(sortDesc), table.concat(f, ","), tostring(UnitLevel and UnitLevel("player")),
+        tostring(tab == "zone" and currentMap() or ""), tostring(ns.QuestieReady()), count(ns.db.fav), count(ns.db.track),
+        tostring(sk) }, "|")
+end
+
 local function refreshList()
-    build()
+    local key = currentListKey()
+    if key ~= listKey then build(); listKey = key end
     for m, t in pairs(tables) do t:SetShown(m == mode) end
     local tbl = tables[mode]
     tbl:SetSort(sortBy, sortDesc)
@@ -349,7 +399,7 @@ local watching = false
 local function watchBuild()
     if ns.QuestieBuilding() then
         watching = true
-        ns.Refresh()
+        KM.Refresh("mobs") -- the footer's progress; the list is rebuilt once, when the build is done
         C_Timer.After(0.5, watchBuild)
     else
         watching = false
@@ -373,8 +423,23 @@ local function refresh()
     if view == "list" then refreshList() elseif ns.RefreshMob then ns.RefreshMob() end
 end
 
-function ns.Refresh()
+-- The data changed (a kill, loot, guild data, QuestieDB done): rebuild on the next redraw. While the page is open,
+-- changes are gathered up and applied together at most every DATA_THROTTLE seconds (every loot used to rebuild the
+-- whole list); clicks (tabs, sorting, search, filters) don't wait, they're part of the list's key.
+local function applyData()
+    dataPending = false
+    dataRev = dataRev + 1
     KM.Refresh("mobs")
+end
+
+function ns.Refresh()
+    if dataPending then return end
+    if KM.IsShown("mobs") then
+        dataPending = true
+        C_Timer.After(DATA_THROTTLE, applyData)
+    else
+        applyData() -- nothing on screen: just marks the list stale for when it opens
+    end
 end
 
 function ns.ShowList()
@@ -487,9 +552,20 @@ local function buildPage(c)
         -- A shift-clicked item link goes straight to the mobs that drop it.
         local item = tonumber((text or ""):match("item:(%d+)"))
         if item then return ns.HuntItem(item) end
-        hunt = nil
-        for _, t in pairs(tables) do t.offset = 0 end
-        if view ~= "list" then ns.ShowList() else refresh() end
+        local function apply()
+            hunt = nil
+            for _, t in pairs(tables) do t.offset = 0 end
+            if view ~= "list" then ns.ShowList() else refresh() end
+        end
+        if searchMode ~= "items" or (text or "") == "" then searchWait = nil return apply() end
+        -- Items: every QuestieDB item name is searched, so wait for a pause in the typing.
+        local token = {}
+        searchWait = token
+        C_Timer.After(SEARCH_WAIT, function()
+            if searchWait ~= token then return end
+            searchWait = nil
+            if page then apply() end
+        end)
     end)
     search:SetPoint("TOPLEFT", 0, -32)
     searchModeBtn = UI.Button(c, "Mobs", 70, 24, function() setSearchMode(searchMode == "mobs" and "items" or "mobs") end)

@@ -40,11 +40,25 @@ local function unstick()
     if trade and now - (trade.at or now) > 10 * STUCK then trade = nil end   -- a trade window whose close we missed
 end
 local function held() unstick(); return casting or craft or de or quest or trade end
-local function refresh() if not held() then settled = snap() end end
-local function base() return settled or snap() end
 local function money() return KM.Plain(GetMoney and GetMoney()) or 0 end
 local function tracking() return ns.db and ns.db.start end
 local function inCombat() return InCombatLockdown and InCombatLockdown() end
+-- 2.20: the bags are re-read at most every 0.2 s and never in combat; whatever asks for them before then (a craft
+-- or a trade starting) reads them on the spot, so the starting point is never stale.
+local dirty, refreshSoon = true, false
+local function flush()
+    if dirty and not held() then settled, dirty = snap(), false end
+end
+local function refresh()
+    dirty = true
+    if refreshSoon then return end
+    refreshSoon = true
+    C_Timer.After(0.2, function()
+        refreshSoon = false
+        if not inCombat() then flush() end                    -- in combat: on leaving it, or when next asked
+    end)
+end
+local function base() flush(); return settled or snap() end
 
 -- True while a craft, disenchant or quest reward is settling (Recon waits).
 function ns.Moving() unstick(); return (craft or de or quest) and true or false end
@@ -58,8 +72,20 @@ end
 -- Recipes
 ---------------------------------------------------------------------------
 
--- { item (nil for an enchant), made, reagents = { { id, n } } } for a spell that crafts, or nil.
+-- { item (nil for an enchant), made, reagents = { { id, n } } } for a spell that crafts, or nil. 2.20: remembered per
+-- spell (misses too: every cast asks), forgotten when a recipe is learned or a profession window opens.
+local recipes = {}
+local NONE = {}
+function ns.ForgetRecipes() wipe(recipes) end
 function ns.RecipeOf(spell)
+    local hit = recipes[spell]
+    if hit then return hit ~= NONE and hit or nil end
+    local r = ns.LookupRecipe(spell)
+    recipes[spell] = r or NONE
+    return r
+end
+
+function ns.LookupRecipe(spell)
     local mk = KM.mods.Market
     if mk and mk.Recipe and mk.db then
         local r = KM.Safe(mk.Recipe, spell)
@@ -459,7 +485,8 @@ local TRADE_CHANGED = { TRADE_PLAYER_ITEM_CHANGED = true, TRADE_TARGET_ITEM_CHAN
 local f = CreateFrame("Frame")
 KM.Register(f, "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "QUEST_COMPLETE", "QUEST_TURNED_IN", "QUEST_FINISHED", "MAIL_SHOW",
     "MAIL_SEND_SUCCESS", "MAIL_FAILED", "TRADE_SHOW", "TRADE_CLOSED", "TRADE_PLAYER_ITEM_CHANGED", "TRADE_TARGET_ITEM_CHANGED",
-    "TRADE_MONEY_CHANGED", "TRADE_ACCEPT_UPDATE", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
+    "TRADE_MONEY_CHANGED", "TRADE_ACCEPT_UPDATE", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
+    "PLAYER_REGEN_ENABLED", "NEW_RECIPE_LEARNED", "LEARNED_SPELL_IN_TAB", "TRADE_SKILL_SHOW", "CRAFT_SHOW")
 for _, e in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
     "UNIT_SPELLCAST_SUCCEEDED" }) do
     if not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid(e) then
@@ -472,12 +499,18 @@ local function onSpell(event, unit, spell)
     spell = KM.Plain(spell)
     if type(spell) ~= "number" then return end
     if event == "UNIT_SPELLCAST_START" then
-        if not inCombat() and (isDisenchant(spell) or ns.RecipeOf(spell)) then casting, castAt = spell, GetTime() end
+        if not inCombat() and (isDisenchant(spell) or ns.RecipeOf(spell)) then
+            flush()                                               -- the bags as the cast begins
+            casting, castAt = spell, GetTime()
+        end
         return
     end
-    if casting == spell then casting = nil end
+    local was = casting == spell
+    if was then casting = nil end
     if event ~= "UNIT_SPELLCAST_SUCCEEDED" then
-        if not held() then refresh() end
+        -- a craft or disenchant that stopped: the bags it held still are read again (any other spell changed nothing
+        -- the bag events don't already cover)
+        if was and not held() then refresh() end
         return
     end
     if not tracking() or inCombat() then return end
@@ -495,7 +528,12 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3)
     if not ns.db then return end
     if event == "PLAYER_LOGIN" then
         hookSend()
-        settled = snap()
+        settled, dirty = snap(), false
+        ns.ForgetRecipes()
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        if dirty then refresh() end
+    elseif event == "NEW_RECIPE_LEARNED" or event == "LEARNED_SPELL_IN_TAB" or event == "TRADE_SKILL_SHOW" or event == "CRAFT_SHOW" then
+        ns.ForgetRecipes()
     elseif event:sub(1, 15) == "UNIT_SPELLCAST_" then
         KM.Safe(onSpell, event, a1, a3)
     elseif event == "BAG_UPDATE_DELAYED" then

@@ -832,6 +832,7 @@ local function fire(event) for _, fn in pairs(callbacks) do pcall(fn, event) end
 
 -- Something changed (a reading, forgetting, a setting): redraw what shows it and tell other addons.
 function ns.Changed(changed)
+    if KM.MemoClear then KM.MemoClear() end      -- a reading may have learned a member: this frame's choices are stale
     ns.Badges(changed)
     if KM.IsShown("cooldowns") then KM.Refresh("cooldowns") end
     if changed then
@@ -969,6 +970,7 @@ end
 ---------------------------------------------------------------------------
 
 local pend = {}
+ns.SPELL_READ_EVERY = 2   -- seconds: cooldown events (every global cooldown) read the timers at most this often
 local function soon(key, delay, fn)
     if pend[key] then return end
     pend[key] = true
@@ -1020,7 +1022,8 @@ f:SetScript("OnEvent", function(_, event, a1)
         soon("read", 1, function() ns.ReadAll("skills") end)
     elseif event == "SPELL_UPDATE_COOLDOWN" or event == "BAG_UPDATE_COOLDOWN" then
         if InCombatLockdown and InCombatLockdown() then deferred = true return end   -- fires on every GCD: nothing in combat
-        soon("read", 0.5, function() ns.ReadAll("spell") end)
+        -- 2.20: every GCD out of combat too, so at most one read per SPELL_READ_EVERY (a craft reads at 1 s and 3 s)
+        soon("spellcd", ns.SPELL_READ_EVERY, function() ns.ReadAll("spell") end)
     else -- the profession window
         soon("window", 0.3, ns.ReadWindow)
     end

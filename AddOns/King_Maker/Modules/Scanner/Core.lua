@@ -38,7 +38,17 @@ function API.UnregisterCallback(owner)
     callbacks[owner] = nil
 end
 
+-- The prices version: goes up whenever a stored price may have changed (a scan, a guildmate's price, a merge), so
+-- pages and tooltips can keep what they worked out from the prices until it moves (2.20.0).
+local pricesRev = 0
+function ns.PricesChanged() pricesRev = pricesRev + 1 end
+function ns.PricesRev() return pricesRev end
+API.PricesVersion = ns.PricesRev
+
+local PRICE_EVENTS = { PRICES_UPDATED = true, SCAN_FINISHED = true, GUILD_PRICES = true }
+
 function ns.Fire(event, ...)
+    if PRICE_EVENTS[event] then pricesRev = pricesRev + 1 end
     for _, fn in pairs(callbacks) do
         pcall(fn, event, ...)
     end
@@ -144,6 +154,7 @@ end
 function ns.Store(itemID, copper, quantity)
     if not (itemID and copper and copper > 0) then return false end
     ns.Book().prices[itemID] = { p = copper, t = ns.Now(), q = quantity }
+    pricesRev = pricesRev + 1
     return true
 end
 
@@ -153,6 +164,7 @@ function API.MergePrice(itemID, copper, t, from)
     local mine = ns.db.prices[itemID]
     if not mine or t > mine.t then
         ns.db.prices[itemID] = { p = copper, t = t, from = from }
+        pricesRev = pricesRev + 1
         return true
     end
     return false
@@ -236,9 +248,11 @@ function ns.InitDB()
     db.sync = db.sync or {}
     if db.sync.guild == nil then db.sync.guild = true end
     if db.sync.full == nil then db.sync.full = false end
+    if db.sync.hover == nil then db.sync.hover = true end -- 2.20.0: ask the guild for prices of items you look at
     if db.sync.loot == nil then db.sync.loot = true end -- 2.12: ask the guild for prices of what you loot -- 2.11: pass on whole Deep Scans, not only Trade Goods
     -- db.sync.stamp = { t, by }: the newest scan you hold (Sync.lua), set on the first scan or sync
     ns.db = db
+    pricesRev = pricesRev + 1 -- a new prices table
     API.ready = true
 end
 
@@ -321,8 +335,7 @@ SlashCmdList.SCANNERKING = function(msg)
     elseif cmd == "button" then
         KM.Print(ns, "The King Maker crown on the minimap replaces this button: /km button")
     elseif cmd == "status" then
-        local n = 0
-        for _ in pairs(ns.db.prices) do n = n + 1 end
+        local n = ns.PriceCount and ns.PriceCount("faction") or 0
         local wait = ns.FullScanWait and ns.FullScanWait()
         local s = ns.Stamp and ns.Stamp()
         KM.Print(ns, n .. " prices stored. Last full scan: " .. (ns.db.lastDeep and API.PriceAge(ns.db.lastDeep) or "never")

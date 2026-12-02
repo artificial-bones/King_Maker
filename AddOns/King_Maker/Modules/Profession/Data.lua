@@ -25,7 +25,7 @@ function ns.ItemInfo(id)
     local name, _, q, _, _, _, _, _, _, icon
     if get then name, _, q, _, _, _, _, _, _, icon = call(get, id) end
     if not icon and C_Item and C_Item.GetItemIconByID then icon = call(C_Item.GetItemIconByID, id) end
-    if not name and C_Item and C_Item.RequestLoadItemDataByID then call(C_Item.RequestLoadItemDataByID, id) end
+    if not name then KM.RequestItem(id) end
     return { name = name, q = q, icon = icon }
 end
 
@@ -465,11 +465,14 @@ end
 -- Rows for a profession in the current mode, Profit now first:
 --   { spell, item, name, gain (profit each), margin, can, listed, make, gone, now (profit now), verdict, row }
 -- Which recipes: the ones the open window lists when it can say; Market's "mine" (trainer recipes count) otherwise.
-function ns.AllCrafts(profID)
-    local m = market()
-    if not (m and profID) then return {} end
-    local mode = ns.Mode()
-    local opts = marketOpts()
+-- 2.20: kept between redraws (typing in the search box, a tick of "Can make now", the card's craft count) while the
+-- profession, mode, Market's options, the window and ns.dataVer (bags, trade skill list, prices) are the same, for
+-- at most ALL_KEEP seconds, and only once every row's name has loaded. The rows are shared: don't change them.
+ns.ALL_KEEP = 30
+local allCache
+function ns.ForgetCrafts() allCache = nil end
+
+local function allCrafts(profID, m, mode, opts)
     opts.recipes = "mine"
     local ok, rows = pcall(m.Rank, profID, mode, opts)
     rows = ok and type(rows) == "table" and rows or {}
@@ -481,12 +484,14 @@ function ns.AllCrafts(profID)
             if entries[i] ~= nil then useWin = true end
         end
     end
-    local out, owned = {}, {}
+    local out, owned, complete = {}, {}, true
     for i, row in ipairs(rows) do
         if not useWin or entries[i] ~= nil then
             local spell = row.recipe and row.recipe.spell
             local r = { spell = spell, item = row.item, gain = row.gain, verdict = ns.Verdict(row, mode), row = row, mode = mode }
-            r.name = ns.ItemInfo(row.item).name or spellName(spell) or ""
+            local info = ns.ItemInfo(row.item)
+            r.name = info.name or spellName(spell) or ""
+            if r.name == "" or (row.item and not info.name) then complete = false end   -- worked out again next time
             r.margin = ns.Margin(row)
             r.listed, r.make, r.gone = ns.Batch(row.item)
             if r.verdict ~= "craft" then r.make = nil end
@@ -497,7 +502,22 @@ function ns.AllCrafts(profID)
     end
     table.sort(out, byNow)
     while #out > ns.ALL_CAP do table.remove(out) end
-    return out
+    return out, complete
+end
+
+function ns.AllCrafts(profID)
+    local m = market()
+    if not (m and profID) then return {} end
+    local mode = ns.Mode()
+    local opts = marketOpts()
+    local a = ns.Active()
+    local key = table.concat({ tostring(profID), mode, tostring(opts.noDE), tostring(opts.deOnly), tostring(opts.noProcs),
+        tostring(a and a.key), tostring(ns.dataVer or 0) }, "|")
+    local now = GetTime and GetTime() or 0
+    if allCache and allCache.key == key and now - allCache.at < ns.ALL_KEEP and now >= allCache.at then return allCache.rows end
+    local rows, complete = allCrafts(profID, m, mode, opts)
+    allCache = complete and { key = key, at = now, rows = rows } or nil
+    return rows
 end
 
 -- The rows the table shows: the "Can make now" and search filters from the saved settings.

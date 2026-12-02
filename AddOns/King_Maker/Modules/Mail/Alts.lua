@@ -14,10 +14,12 @@ local C = UI.C
 --
 -- 2.19.0: an opened letter (OpenMailFrame) shows where the panel sat, so the panel moves to the right of the letter
 -- while it's open; and the - button in its corner folds it down to its title bar (remembered: db.ui.altsMin).
+-- 2.20.0: placed through UI.Dock (Core/Dock.lua): it steps past other addons' panels on the mail window's edge, can be
+-- dragged anywhere (KingMakerDB.ui.docks.mail), and Dock or a double-click puts it back.
 
 local W, ROW_H, MAX_ROWS = 210, 22, 16
 
-local panel, stillOpen
+local panel, stillOpen, dock
 local rows, offset, list = {}, 0, {}
 
 -- "Jay-Forever" -> "Jay", realm
@@ -48,8 +50,8 @@ local function guildFull(first, class)
     return found
 end
 
--- Every other character that can be mailed from this one: { key, name, class, level, gold }.
-function ns.Alts()
+-- Every other character that can be mailed from this one, unsorted and with the names as saved.
+local function collect()
     local mine, realm = ns.Char(), KM.Realm() or ""
     local faction = UnitFactionGroup and UnitFactionGroup("player")
     local seen, out = {}, {}
@@ -75,6 +77,12 @@ function ns.Alts()
     for i = #out, 1, -1 do
         if faction and out[i].faction and out[i].faction ~= faction then table.remove(out, i) end
     end
+    return out
+end
+
+-- Every other character that can be mailed from this one: { key, name, class, level, gold }.
+function ns.Alts()
+    local out = collect()
     local learned = ns.db and ns.db.altNames or {}
     for _, a in ipairs(out) do
         if not a.name:find(" ") then a.name = learned[a.key] or guildFull(a.name, a.class) or a.name end
@@ -221,6 +229,7 @@ local function build()
         self.text:SetTextColor(1, 1, 1)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(folded() and "Show my characters" or "Fold this away")
+        GameTooltip:AddLine(UI.DOCK_HINT, 0.7, 0.7, 0.7, true)
         GameTooltip:Show()
     end)
     panel.min:SetScript("OnLeave", function(self)
@@ -233,6 +242,16 @@ local function build()
     panel.empty:SetPoint("TOPLEFT", 10, -36)
     panel.empty:SetText("Log in to your other characters once and they show up here.")
     for i = 1, MAX_ROWS do rows[i] = makeRow(i) end
+    -- beside the mail window, or beside the letter you have open (it shows where the panel would be)
+    dock = UI.Dock(panel, {
+        key = "mail", gap = 4, button = { x = -29, y = -5 },
+        target = function()
+            if OpenMailFrame and OpenMailFrame:IsShown() then return OpenMailFrame end
+            return MailFrame
+        end,
+        fallback = function(p) p:SetPoint("LEFT", UIParent, "LEFT", 420, 120) end,
+    })
+    ns.altsDock = dock
     panel:EnableMouseWheel(true)
     panel:SetScript("OnMouseWheel", function(_, delta) offset = offset - delta; ns.RefreshAlts() end)
     panel:SetScript("OnUpdate", function(self, dt) stillOpen(self, dt) end)
@@ -243,17 +262,9 @@ local function build()
     end
 end
 
--- Beside the mail window, or beside the letter you have open (it shows where the panel would be).
+-- Beside the mail window, or beside the letter you have open; or wherever you dragged it.
 function ns.PlaceAlts()
-    if not panel then return end
-    panel:ClearAllPoints()
-    if OpenMailFrame and OpenMailFrame:IsShown() then
-        panel:SetPoint("TOPLEFT", OpenMailFrame, "TOPRIGHT", 4, 0)
-    elseif MailFrame then
-        panel:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", 4, 0)
-    else
-        panel:SetPoint("LEFT", UIParent, "LEFT", 420, 120)
-    end
+    if panel and dock then dock:Place() end
 end
 
 function ns.ShowAlts(show)
@@ -273,16 +284,25 @@ end
 -- Learning surnames from mail
 ---------------------------------------------------------------------------
 
+-- The alts saved with only their first name (the ones mail can teach a surname), or nil when there are none.
+local function firstNameOnly()
+    local out
+    for _, a in ipairs(collect()) do
+        if not split(a.key):find(" ") then out = out or {}; out[#out + 1] = a end
+    end
+    return out
+end
+
 -- "Cowlossus Bones" (from the To: box or an inbox sender): if exactly one first-name-only alt is called Cowlossus,
--- that's its full name.
-function ns.LearnAltName(full)
+-- that's its full name. alts: firstNameOnly() when the caller has it (one inbox read works it out once).
+function ns.LearnAltName(full, alts)
     if not (ns.db and type(full) == "string") then return false end
     full = full:gsub("%-.*$", ""):match("^%s*(.-)%s*$")
     local first = full:match("^(%S+) %S")
     if not first then return false end
     first = first:lower()
     local hit
-    for _, a in ipairs(ns.Alts()) do
+    for _, a in ipairs(alts or firstNameOnly() or {}) do
         local f = split(a.key)
         if not f:find(" ") and f:lower() == first then
             if hit then return false end -- two alts with that first name: can't tell which
@@ -304,13 +324,23 @@ local function hookSend()
     end)
 end
 
+-- Mail from the auction house ("Stormwind Auction House", "Gadgetzan Auction House") names no character.
+local function fromAH(sender)
+    return sender:find("Auction House", 1, true) ~= nil or (ns.NeutralSender and ns.NeutralSender(sender))
+end
+
+-- 2.20: once per inbox read (MAIL_INBOX_UPDATE comes in bursts: merged over 0.5 s), the alts worked out once, and
+-- nothing at all when no alt is missing its surname.
 local function learnInbox()
     if not (GetInboxNumItems and GetInboxHeaderInfo) then return end
+    local alts = firstNameOnly()
+    if not alts then return end
     for i = 1, GetInboxNumItems() or 0 do
         local ok, _, _, sender = pcall(GetInboxHeaderInfo, i)
-        if ok and sender then ns.LearnAltName(sender) end
+        if ok and type(sender) == "string" and not fromAH(sender) then ns.LearnAltName(sender, alts) end
     end
 end
+local learnSoon = false
 
 local function mailOpen() return MailFrame and MailFrame:IsShown() end
 
@@ -340,7 +370,10 @@ f:SetScript("OnEvent", function(_, event)
         if pendingTo then KM.Safe(ns.LearnAltName, pendingTo) end
         pendingTo = nil
     elseif event == "MAIL_INBOX_UPDATE" then
-        KM.Safe(learnInbox)
+        if not learnSoon then
+            learnSoon = true
+            C_Timer.After(0.5, function() learnSoon = false; KM.Safe(learnInbox) end)
+        end
     elseif event == "MAIL_SHOW" then
         KM.Safe(ns.ShowAlts, true)
     elseif not mailOpen() then

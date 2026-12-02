@@ -713,10 +713,11 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 local pending = false
-ev:SetScript("OnEvent", function()
+ev:SetScript("OnEvent", function(_, _, _, success)
+    if success == false then return end -- the item doesn't exist: nothing new to show (2.20.0)
     if not pending and frame and frame:IsShown() then
         pending = true
-        C_Timer.After(0.5, function() pending = false; KM.Refresh() end)
+        C_Timer.After(1, function() pending = false; KM.Refresh() end) -- 2.20.0: names arriving in a stream, one redraw a second
     end
 end)
 

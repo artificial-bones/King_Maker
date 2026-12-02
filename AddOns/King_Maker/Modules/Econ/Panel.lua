@@ -15,11 +15,15 @@ local C = UI.C
 -- Nothing here buys, and nothing hooks C_AuctionHouse (docs/gotchas.md 3): searching isn't protected.
 --
 -- Saved: EconKingDB.ui.ahPanel (show it at the auction house; x turns it off, the Favorites button back on).
+-- 2.20.0: the - button folds it down to its title bar (EconKingDB.ui.ahMin), and it's placed through UI.Dock
+-- (Core/Dock.lua): it steps past other addons' panels on the auction house's edge, can be dragged anywhere
+-- (KingMakerDB.ui.docks.ah), and Dock or a double-click puts it back.
 
 local W, ROW_H, ROWS, ROW_TOP = 300, 24, 14, -72
 local DASH = "|cff808080-|r"
 
-local panel, toggle
+local panel, toggle, dock
+local FULL_H, MIN_H = -ROW_TOP + ROWS * ROW_H + 34, 34
 local rows, offset, list = {}, 0, {}
 local ahShown = false
 local current -- itemID of what the auction house showed last (its search results), this visit only
@@ -28,14 +32,7 @@ function ns.AHOpen()
     return ahShown and AuctionHouseFrame and AuctionHouseFrame:IsShown() and true or false
 end
 
-local function anchorTo(frame, x, y)
-    frame:ClearAllPoints()
-    if AuctionHouseFrame then
-        frame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", x or 2, y or 0)
-    else
-        frame:SetPoint("RIGHT", UIParent, "RIGHT", -40, 40)
-    end
-end
+local function folded() return ns.db and ns.db.ui.ahMin end
 
 -- The item's name, from the game when Price History hasn't seen it yet; nil while the game hasn't loaded it.
 local function nameOf(id)
@@ -179,7 +176,7 @@ end
 local function build()
     if panel then return end
     panel = CreateFrame("Frame", "KingMakerFavoritesPanel", UIParent)
-    panel:SetSize(W, -ROW_TOP + ROWS * ROW_H + 34)
+    panel:SetSize(W, FULL_H)
     panel:SetFrameStrata("HIGH")
     panel:EnableMouse(true)
     UI.Fill(panel, C.bg)
@@ -190,6 +187,17 @@ local function build()
     panel.title:SetPoint("TOPLEFT", 12, -11)
     panel.close = UI.CloseButton(panel, function() ns.ShowPanel(false) end)
     panel.close:SetPoint("TOPRIGHT", -6, -6)
+    UI.Tip(panel.close, "Close Favorites. The Favorites button beside the auction house brings it back.")
+    panel.fold = UI.Button(panel, "-", 20, 20, function()
+        UI.Click()
+        ns.db.ui.ahMin = not ns.db.ui.ahMin
+        ns.RefreshPanel()
+    end)
+    panel.fold:SetPoint("TOPRIGHT", -30, -6)
+    UI.Tip(panel.fold, function(tt)
+        tt:AddLine(folded() and "Show your favorites" or "Fold this down to its title", 1, 1, 1)
+        tt:AddLine(UI.DOCK_HINT, 0.7, 0.7, 0.7, true)
+    end)
 
     panel.add = UI.Button(panel, "", W - 16, 24, function() UI.Click(); ns.ToggleCurrent() end, "primary")
     panel.add:SetPoint("TOPLEFT", 8, -34)
@@ -210,6 +218,12 @@ local function build()
         ns.RefreshPanel()
     end)
     ns.panel, ns.panelRows = panel, rows
+    dock = UI.Dock(panel, {
+        key = "ah", gap = 2, button = { x = -54, y = -6 },
+        target = function() return AuctionHouseFrame end,
+        fallback = function(p) p:SetPoint("RIGHT", UIParent, "RIGHT", -40, 40) end,
+    })
+    ns.dock = dock
 
     toggle = UI.Button(UIParent, "|T" .. ns.STAR .. ":12|t Favorites", 92, 22, function() ns.ShowPanel(true) end, "primary")
     toggle:SetFrameStrata("HIGH")
@@ -222,6 +236,17 @@ function ns.RefreshPanel()
     list = ns.PanelRows()
     offset = math.max(0, math.min(offset, #list - ROWS))
     panel.title:SetText("|T" .. ns.STAR .. ":14|t Favorites" .. (#list > 0 and ("  |cff808080" .. #list .. "|r") or ""))
+    panel.fold:SetLabel(folded() and "+" or "-")
+    if folded() then
+        panel:SetHeight(MIN_H)
+        panel.add:Hide()
+        for _, f in ipairs(rows) do f:Hide() end
+        panel.empty:SetText("")
+        panel.hint:SetText("")
+        return
+    end
+    panel:SetHeight(FULL_H)
+    panel.add:Show()
     if current then
         local name = ns.ColoredName(current)
         panel.add:SetLabel((ns.db.fav[current] and "Remove " or "|T" .. ns.STAR .. ":12|t Add ") .. name)
@@ -258,13 +283,21 @@ function ns.ShowPanel(on)
     build()
     ns.db.ui.ahPanel = on and true or false
     if on and ns.AHOpen() then
-        anchorTo(panel, 2, 0)
         panel:Show()
+        dock:Place()
         toggle:Hide()
         ns.RefreshPanel()
     else
         panel:Hide()
-        if ns.AHOpen() then anchorTo(toggle, 2, -4); toggle:Show() else toggle:Hide() end
+        if ns.AHOpen() then
+            -- the button sits where the panel would
+            dock:Place()
+            toggle:ClearAllPoints()
+            toggle:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -4)
+            toggle:Show()
+        else
+            toggle:Hide()
+        end
     end
 end
 

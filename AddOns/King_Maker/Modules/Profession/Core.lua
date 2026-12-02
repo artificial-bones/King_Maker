@@ -295,6 +295,17 @@ function ns.Changed()
     if ns.Refresh then KM.Safe(ns.Refresh) end
 end
 
+-- 2.20: the game's events (bags, the trade skill list, prices) come in bursts: they redraw once, 0.2 s after the
+-- last, and bump ns.dataVer so All crafts is worked out again (Data.lua keeps it between redraws otherwise).
+ns.dataVer = 0
+local changedSoon = false
+function ns.ChangedSoon()
+    ns.dataVer = ns.dataVer + 1
+    if changedSoon then return end
+    changedSoon = true
+    C_Timer.After(0.2, function() changedSoon = false; ns.Changed() end)
+end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 KM.Register(ev, "PLAYER_LOGIN", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_UPDATE", "CRAFT_SHOW",
@@ -307,15 +318,20 @@ ev:SetScript("OnEvent", function(_, event, name)
         ns.loggedIn = true
         ns.Hook()
         if ScannerKing and ScannerKing.RegisterCallback then
-            ScannerKing.RegisterCallback("Profession_King", function(e) if e == "PRICES_UPDATED" then ns.Changed() end end)
+            ScannerKing.RegisterCallback("Profession_King", function(e) if e == "PRICES_UPDATED" then ns.ChangedSoon() end end)
         end
         -- Profit & Loss's journal changed: the "your last sales" line reads it again
         if ProfitKing and type(ProfitKing.RegisterCallback) == "function" then
-            pcall(ProfitKing.RegisterCallback, "Profession_King", function() ns.tradesAt = nil; ns.Changed() end)
+            pcall(ProfitKing.RegisterCallback, "Profession_King", function() ns.tradesAt = nil; ns.ChangedSoon() end)
         end
     else
-        if event == "TRADE_SKILL_SHOW" or event == "CRAFT_SHOW" then ns.Hook() end
-        ns.Changed()
+        if event == "TRADE_SKILL_SHOW" or event == "CRAFT_SHOW" then
+            ns.Hook()
+            ns.dataVer = ns.dataVer + 1
+            ns.Changed()                                   -- a window opening draws at once
+        else
+            ns.ChangedSoon()
+        end
     end
 end)
 

@@ -218,6 +218,13 @@ assert ns.table.sortKey == "vs30" and not ns.table.sortDesc
 box = L.eval("SEARCHBOX()")
 box.SetText(box, "potion"); box.RunScript(box, "OnTextChanged", True)
 assert ids() == [118]
+# 2.20.0: a redraw with nothing changed refills the rows without building the list again; a change builds it once
+b0 = ns.listBuilds
+KM.Refresh(); KM.Refresh()
+assert ns.listBuilds == b0, (b0, ns.listBuilds)
+L.execute("EconKing.SetFavorite(118, true)")
+assert ns.listBuilds == b0 + 1 and ids() == [118]
+L.execute("EconKing.SetFavorite(118, false)")
 print("DEALS OK")
 
 # Sidebar: the count sits in its own right-aligned text, not in the label
@@ -240,6 +247,21 @@ v = pts[-1]; assert v[2] == 60 and v[3] == 55 and v[4] == 9, list(v.values())
 # the same answer twice adds nothing
 L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "' + msg + '", "GUILD", "Cat-Realm"); RUN_TIMERS()')
 assert len(P(2770)) == before + 1
+# 2.20.0: guild prices forget only their own items' numbers, not every item's
+L.globals().ECON = ns
+L.execute("S2589, S2770 = ECON.Stats(2589), ECON.Stats(2770)")
+L.execute("ANSWER = { { id = 2770, p = 50, m = 58, q = 8, t = NOW - 30 } }")
+msg = list(skns.PackPrices(L.eval("ANSWER")).values())[0]
+L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "' + msg + '", "GUILD", "Dan-Realm"); RUN_TIMERS()')
+assert L.eval("ECON.CachedStats(2589) == S2589"), "linen's numbers weren't worked out again"
+assert L.eval("ECON.Stats(2770) ~= S2770") and ns.Stats(2770).market == 58
+# A scan's results are recorded over the next frames, not in the frame the scan ends in
+before = len(P(2589))
+L.execute("NOW = NOW + 60")
+skns.FireResults(L.eval("{ [2589] = { p = 81, q = 12 } }"), "market")
+assert len(P(2589)) == before, "nothing yet: recorded a batch per frame"
+L.execute("RUN_TIMERS()")
+assert len(P(2589)) == before + 1 and P(2589)[-1][3] == 81
 print("ASK GUILD OK")
 
 ek("fav 2770"); assert L.eval("EconKingDB.fav[2770]") and L.eval("EconKing.IsFavorite(2770)")
@@ -556,6 +578,33 @@ Lr.execute('ITEM(77001, "Zesty Thing", { quality = 3, class = 7, subclass = 5 })
 assert nsr.Info(77001).name == "Zesty Thing" and Lr.eval("EconKingDB.info[77001]") == "3:Zesty Thing"
 print("ENCODING OK")
 
+# 2.20.0: a scan rolls up only the items it touched; every item at most once a day (EconKingDB.compactAt)
+assert NOW2 <= Lr.eval("EconKingDB.compactAt") <= NOW2 + 3600, "login (and Compact now) compacted everything and noted when"
+Lr.globals().ECONR = nsr
+Lr.execute("RUN_TIMERS()")  # (the Deep Scans above roll up the items they listed as gone too)
+Lr.execute(f"""
+NOW = {T3 + 1000}
+EconKingDB.compactAt = NOW - 3600
+COMPACTED = {{}}
+local ns = ECONR
+REAL_COMPACT = ns.Compact
+ns.Compact = function(id, now) COMPACTED[#COMPACTED + 1] = id; return REAL_COMPACT(id, now) end
+""")
+nsr.Record(Lr.eval("{ [3000] = { m = 1000, p = 990, q = 4, n = 4 } }"), "market", None)
+Lr.execute("RUN_TIMERS()")
+assert list(Lr.eval("COMPACTED").values()) == [3000], list(Lr.eval("COMPACTED").values())
+Lr.execute("COMPACTED = {}; EconKingDB.compactAt = NOW - 2 * 86400")
+nsr.Record(Lr.eval("{ [3000] = { m = 1001, p = 991, q = 4, n = 4 } }"), "market", None)
+Lr.execute("RUN_TIMERS()")
+assert len(list(Lr.eval("COMPACTED").values())) > 200 and Lr.eval("EconKingDB.compactAt") == T3 + 1000
+Lr.execute("ECONR.Compact = REAL_COMPACT")
+# the size line's point count is kept for a minute while Price History changes; Compact now counts afresh
+_, items0, pts0 = nsr.SavedSize(True, True)
+nsr.Record(Lr.eval("{ [88001] = { p = 5, q = 1 } }"), "market", None)
+assert nsr.SavedSize(True)[1] == items0, "under a minute: the same count"
+assert nsr.SavedSize(True, True)[1] == items0 + 1
+print("COMPACT DAILY OK")
+
 # --- 2.14.0: the Favorites panel beside the auction house ------------------------------------------------------------
 LP, KMP = fresh(only=["Scanner", "Econ"], extra=EXTRA + """
 AuctionHouseFrame.SearchBar = CreateFrame("Frame")
@@ -595,6 +644,20 @@ assert KMP.IsShown("history")
 # x on a row removes it
 click(nsp.panelRows[1].remove)
 assert LP.eval("EconKingDB.fav[6000]") is None and nsp.panelRows[1].data.id == 2589
+# 2.20.0: - folds it to its title bar (remembered), + brings it back
+full = panel.h
+click(panel.fold)
+assert LP.eval("EconKingDB.ui.ahMin") is True and panel.h == 34 and add.shown is False and nsp.panelRows[1].shown is False
+assert "Favorites" in panel.title.text and panel.fold.label.text == "+"
+click(panel.fold)
+assert LP.eval("EconKingDB.ui.ahMin") is False and panel.h == full and add.shown is not False and nsp.panelRows[1].shown is not False
+# dragged away it stays there across visits; Dock puts it back beside the auction house
+LP.execute('local p = KingMakerFavoritesPanel; p:RunScript("OnDragStart"); p.left, p.top = 700, 600; p:RunScript("OnDragStop")')
+assert LP.eval("KingMakerDB.ui.docks.ah.x") == 700 and LP.eval("KingMakerFavoritesPanel.points[1][2] == UIParent")
+LP.execute('FIRE("AUCTION_HOUSE_CLOSED"); FIRE("AUCTION_HOUSE_SHOW"); RUN_TIMERS()')
+assert panel.IsShown(panel) and LP.eval("KingMakerFavoritesPanel.points[1][2] == UIParent")
+click(nsp.dock.button)
+assert LP.eval("KingMakerDB.ui.docks.ah") is None and LP.eval("KingMakerFavoritesPanel.points[1][2] == AuctionHouseFrame")
 # the close button hides it until the Favorites button brings it back, across visits
 click(panel.close)
 assert not panel.IsShown(panel) and nsp.toggle.IsShown(nsp.toggle) and LP.eval("EconKingDB.ui.ahPanel") is False

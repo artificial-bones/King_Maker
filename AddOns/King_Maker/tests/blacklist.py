@@ -280,6 +280,14 @@ L3.execute("BlacklistKingDB.settings.alertJoin = true; GROUP = false; RAID = tru
 L3.execute("UNITS.raid1 = { name = 'Jay', surname = 'Doe', isPlayer = true }; UNITS.raid2 = { name = 'Evil', surname = 'Guy', isPlayer = true }")
 L3.execute("FIRE('GROUP_ROSTER_UPDATE')")
 assert n3.Members()["evil guy"] and not n3.Members()["jay doe"], "raid units, never yourself"
+# 2.20: a burst of roster changes reads the group each time (alerts at once) but redraws the badges once
+L3.globals().BLKM = KM3
+L3.execute("RUN_TIMERS(); BADGES = 0; REAL_BADGES = BLKM.RefreshBadges; BLKM.RefreshBadges = function(...) BADGES = BADGES + 1; return REAL_BADGES(...) end")
+L3.execute("for _ = 1, 5 do FIRE('GROUP_ROSTER_UPDATE') end")
+assert L3.eval("BADGES") == 0 and n3.Members()["evil guy"], "read at once, badges not yet"
+L3.execute("RUN_TIMERS()")
+assert L3.eval("BADGES") == 1, L3.eval("BADGES")
+L3.execute("BLKM.RefreshBadges = REAL_BADGES")
 print("GROUP OK")
 
 # ---------------------------------------------------------------- 7. invites, chat, tooltips

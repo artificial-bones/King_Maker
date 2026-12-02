@@ -8,9 +8,10 @@ local ns = KM.Module("Farm")
 -- you've seen, which still works.
 --
 -- The mob list and the "what can drop from this mob" index are built in the
--- background the first time they're needed, a few hundred entries per frame.
+-- background the first time they're needed, about 4 ms of work per frame.
 
-local BATCH = 250
+local BUDGET_MS = 4 -- per frame, timed with debugprofilestop
+local BATCH = 250   -- per frame when the client has no debugprofilestop
 local ready, building = false, false
 local mobs = {}        -- npcID -> true: hostile mobs worth listing
 local drops = {}       -- npcID -> { itemID, ... } possible drops
@@ -58,13 +59,22 @@ local function loadZones()
     for k, v in pairs(load(zones.private.areaIdToUiMapIdOverride)) do areaToMap[k] = v end
 end
 
--- Runs fn over list a batch per frame, then done().
+-- Runs fn over list a slice per frame (as many as fit in the time budget, at least one), then done().
 local function batches(list, fn, done, label)
     local i = 1
     local function step()
-        local stop = math.min(i + BATCH - 1, #list)
-        for j = i, stop do pcall(fn, list[j]) end
-        i = stop + 1
+        local n, first = #list, i
+        local clock = type(debugprofilestop) == "function" and debugprofilestop or nil
+        local start = clock and clock()
+        while i <= n do
+            pcall(fn, list[i])
+            i = i + 1
+            if clock then
+                if clock() - start >= BUDGET_MS then break end
+            elseif i - first >= BATCH then
+                break
+            end
+        end
         progress = label .. " " .. math.floor(math.min(i, #list) / math.max(#list, 1) * 100) .. "%"
         if i <= #list then C_Timer.After(0, step) else done() end
     end

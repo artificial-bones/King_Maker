@@ -177,6 +177,10 @@ For every item your professions make: sell the raw materials, craft and sell, or
 
 Open a profession and King Maker docks a profit panel beside it.
 
+King Maker's side panels (this one, Favorites at the auction house, My characters at the mailbox) can each be dragged
+anywhere and stay there, folded down to their title bar, and put back with **Dock** or a double-click. Docked, they
+step past other addons' panels instead of covering them.
+
 - **This recipe**: the profit per craft and its margin up front, what the mats cost and the item sells for, how fast
   it sells, how many to make, and, with Profit & Loss on, your profit at what you actually paid for the mats.
 - **All crafts**: every recipe you know in that profession, ranked by what it can make you right now (profit per

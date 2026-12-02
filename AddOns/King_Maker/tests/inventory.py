@@ -185,6 +185,7 @@ ik("vendor on")
 
 # The Inventory page: Overview
 L.execute('InventoryKingDB.chars["Alt-Forever"] = { gold = 50000, goldT = NOW, class = "MAGE", level = 20, seen = NOW - 3 * 86400 }')
+KM.MemoClear()  # saved data written straight in, mid-frame: forget this frame's net worth
 ik("")
 assert KM.IsShown("inventory") and ns.CurrentTab() == "overview" and not KM.errorShown, last(L)
 assert L.eval("HASFONT('NET WORTH')") and L.eval("HASFONT('GOLD IN MAILBOXES')") and L.eval("HASFONT('NET WORTH, LAST 30 DAYS')")
@@ -356,5 +357,40 @@ L, KM, ns = load(seed=PRICES + '; InventoryKingDB = { ui = { cheapest = true, ke
 assert L.eval("InventoryKingDB.ui.cheapest") is None and L.eval("InventoryKingDB.ui.keepCheap") is None
 assert ns.MarkCheapest is None and ns.FindCheapest is None
 print("NO CHEAPEST OK")
+
+# 2.20: a bag or money re-read reprices only what changed: the others' worth is reused until prices or their counts
+# change (new prices reprice everything); counts and net worth are worked out once a frame, cleared by any re-read.
+L, KM, ns = load()
+L.globals().INS = ns
+L.execute('InventoryKingDB.stock["Alt-Forever"] = { bags = { [2589] = 10 }, bagsT = NOW }; InventoryKingDB.chars["Alt-Forever"] = { gold = 0 }')
+ns.Snapshot()
+day = L.eval("math.floor(NOW / 86400)")
+alt = lambda: L.eval("InventoryKingDB.history[%d]['Alt-Forever'].a" % day)
+assert alt() == 10 * 100
+L.execute("PRICED = 0; local real = INS.Price; INS.Price = function(id) PRICED = PRICED + 1; return real(id) end")
+L.execute("MONEY = 3000000; FIRE('PLAYER_MONEY'); RUN_TIMERS()")
+assert L.eval("PRICED") == 0, "gold changed: no item priced again"
+assert L.eval("InventoryKingDB.history[%d]['%s'].g" % (day, ME)) == 3000000
+L.execute("ScannerKingDB.prices[2589].m = 200")               # a price moved, no scan finished yet
+L.execute("BAGS[1][2] = { id = 118, count = 3 }; FIRE('BAG_UPDATE_DELAYED'); RUN_TIMERS()")
+assert alt() == 10 * 100, "the alt's bags didn't change: its worth is reused"
+assert 0 < L.eval("PRICED") < 20, L.eval("PRICED")
+ns.Snapshot()
+assert alt() == 10 * 200, "new prices: everything priced again"
+# counts: once a frame per item, fresh after a re-read
+assert L.eval("select(2, InventoryKing.GetCount(2589)) == select(2, InventoryKing.GetCount(2589))")
+before = L.eval("(InventoryKing.GetCount(118))")
+L.execute("BAGS[1][3] = { id = 118, count = 4 }; FIRE('BAG_UPDATE_DELAYED'); RUN_TIMERS()")
+assert L.eval("(InventoryKing.GetCount(118))") == before + 4
+assert L.eval("INS.NetWorth() == INS.NetWorth()")
+w0 = ns.NetWorth().gold
+L.execute("MONEY = MONEY + 10000; FIRE('PLAYER_MONEY'); RUN_TIMERS()")
+assert ns.NetWorth().gold == w0 + 10000, "net worth follows the re-read in the same frame"
+# GetCharacters hands out copies; the frame's shared list stays as it was
+c = L.eval("InventoryKing.GetCharacters()")
+c[1].worth = -1
+assert ns.Characters()[1].worth != -1
+assert not KM.errorShown, last(L)
+print("REUSE OK")
 
 print("inventory: ok")

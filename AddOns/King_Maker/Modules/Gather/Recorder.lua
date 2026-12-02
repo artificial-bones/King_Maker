@@ -115,7 +115,7 @@ local function onLoot()
     if node then
         node.lastHarvest = time()
         ns.RecordHarvest(p.mapID, node, loot)
-        if ns.UpdatePinStates then ns.UpdatePinStates() end
+        if ns.UpdatePinStates then ns.UpdatePinStates(node) end -- just this marker's pins fade
     end
 end
 

@@ -10,16 +10,22 @@ local KEEP = 730 -- days
 
 local function today() return math.floor(ns.Now() / DAY) end
 
-function ns.Snapshot()
+-- quick (a bag or money re-read, 2.20): characters whose items didn't change keep the worth worked out last time
+-- (prices unchanged); without it (new prices, the bank) every item is priced again.
+local pruned
+function ns.Snapshot(quick)
     if not ns.db then return end
     local point = {}
-    for _, c in ipairs(ns.Characters()) do
+    for _, c in ipairs(quick and ns.CharactersCached and ns.CharactersCached() or ns.Characters()) do
         point[c.who] = { g = c.gold + c.mail, a = math.floor(c.assets) }
     end
     local d = today()
     ns.db.history[d] = point
-    for day in pairs(ns.db.history) do
-        if day < d - KEEP then ns.db.history[day] = nil end
+    if pruned ~= d then                          -- old days go once a day, not on every re-read
+        pruned = d
+        for day in pairs(ns.db.history) do
+            if day < d - KEEP then ns.db.history[day] = nil end
+        end
     end
 end
 
@@ -57,6 +63,9 @@ f:RegisterEvent("PLAYER_LOGIN")
 f:SetScript("OnEvent", function()
     if ScannerKing and ScannerKing.RegisterCallback then
         ScannerKing.RegisterCallback("Inventory_King", function(event)
+            if event == "PRICES_UPDATED" or event == "SCAN_FINISHED" or event == "GUILD_PRICES" or event == "NEUTRAL_RESULTS" then
+                if ns.PricesChanged then ns.PricesChanged() end
+            end
             if event == "SCAN_FINISHED" or event == "GUILD_PRICES" then
                 ns.Snapshot()
                 if ns.Refresh then ns.Refresh() end

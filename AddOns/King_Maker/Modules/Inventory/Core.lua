@@ -212,6 +212,7 @@ function ns.Forget(who)
     local known = ns.db.stock[who] or ns.db.chars[who]
     ns.db.stock[who], ns.db.chars[who] = nil, nil
     for _, day in pairs(ns.db.history) do day[who] = nil end
+    if KM.MemoClear then KM.MemoClear() end
     if ns.Refresh then ns.Refresh() end
     return known ~= nil
 end
