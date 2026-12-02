@@ -378,7 +378,7 @@ function IsInGuild() return IN_GUILD end
 function GetGuildInfo(u) if IN_GUILD then return "Kings", "Member", 1, PLAYER.realm end end
 GUILD_ROSTER = nil  -- { { name = "First Last-Realm", class = "MAGE" } }; nil = 10 nameless members
 function GetNumGuildMembers() return IN_GUILD and (GUILD_ROSTER and #GUILD_ROSTER or 10) or 0 end
-function GetGuildRosterInfo(i) local m = GUILD_ROSTER and GUILD_ROSTER[i]; if m then return m.name, "Member", 1, 60, m.class, "", "", "", true, 0, m.class end end
+function GetGuildRosterInfo(i) local m = GUILD_ROSTER and GUILD_ROSTER[i]; if m then return m.name, "Member", 1, 60, m.class, "", "", "", m.online ~= false, 0, m.class end end
 function GetRealmName() return PLAYER.realm end
 function GetNormalizedRealmName() return PLAYER.realm end
 MONEY = 1234567

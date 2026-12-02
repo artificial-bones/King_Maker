@@ -283,7 +283,7 @@ assert wolf.k == 7 and wolf.c == 10940 and wolf.i[2318][1] == 3 and wolf.i[2318]
 bob = list(ns.PackDrops(L.eval("{ { id = 299, k = 6, c = 600, i = { [2318] = { 2, 2 } } } }")).values())[0]
 for _ in range(2):  # twice: his latest replaces his earlier answer
     L.execute('FIRE("CHAT_MSG_ADDON", "FarmKing1", "' + bob + '", "GUILD", "Bob-Realm"); RUN_TIMERS()')
-assert any("Got drop data for 1 mob(s) from Bob." in o for o in outputs(L))
+assert not any("Bob" in o for o in outputs(L)), "guild sharing is silent (2.20.1)"
 v = ns.Value(299); assert v.kills == 13 and v.mine == 7 and v.mates == 1 and abs(v.coin - 11540 / 13) < 1e-9
 L.execute("FarmKingDB.filter.guild = false"); assert ns.Value(299).kills == 7
 L.execute("FarmKingDB.filter.guild = true")

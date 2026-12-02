@@ -40,6 +40,16 @@ end
 
 local function count(t) local n = 0; for _ in pairs(t) do n = n + 1 end return n end
 
+-- Item counts for the narrow table columns: whole up to 9999, then "12.3k", "123k", "1.2m" (the tooltip has
+-- the exact numbers).
+function ns.Count(n)
+    n = n or 0
+    if n < 10000 then return tostring(n) end
+    if n < 100000 then return (string.format("%.1fk", math.floor(n / 100) / 10):gsub("%.0k$", "k")) end
+    if n < 1000000 then return math.floor(n / 1000) .. "k" end
+    return (string.format("%.1fm", math.floor(n / 100000) / 10):gsub("%.0m$", "m"))
+end
+
 ---------------------------------------------------------------------------
 -- Menus: whose items, where, and how they're valued
 ---------------------------------------------------------------------------
@@ -355,9 +365,9 @@ local function fillItem(r, e, cells)
     cells.name:SetText(ns.ItemText(e.item))
     for _, p in ipairs(ns.PLACES) do
         local v = e[p]
-        cells[p]:SetText(v and v > 0 and tostring(v) or grey("-"))
+        cells[p]:SetText(v and v > 0 and ns.Count(v) or grey("-"))
     end
-    cells.total:SetText(tostring(e.total))
+    cells.total:SetText(ns.Count(e.total))
     if cells.chars then cells.chars:SetText(tostring(count(e.chars))) end
     local short = cells.avgCost ~= nil -- the Profit & Loss columns make the money ones narrower
     local money = short and function(c) return KM.MoneyShort(c) end or ns.Money
@@ -582,7 +592,7 @@ local function buildItems(parent)
     local cols = {
         col("name", "Item", 150),
         col("bags", "Bags", 40),
-        col("bank", "Bank", 40, "As of when each bank was last opened (and the warband bank)."),
+        col("bank", "Bank", 42, "As of when each bank was last opened (and the warband bank)."),
         col("mail", "Mail", 40, "Attached to mail in the mailbox."),
         col("ah", "On AH", 46, "Your auctions still up, as of when you last looked."),
         col("total", "Total", 44),
@@ -594,15 +604,16 @@ local function buildItems(parent)
     if withPnL then
         -- 2.8: what they cost you and what selling them would make, from Profit & Loss (Chars moves to the tooltip)
         cols = {
-            col("name", "Item", 112),
-            col("bags", "Bags", 34),
-            col("bank", "Bank", 34, "As of when each bank was last opened (and the warband bank)."),
-            col("mail", "Mail", 32, "Attached to mail in the mailbox."),
-            col("ah", "On AH", 40, "Your auctions still up, as of when you last looked."),
-            col("total", "Total", 38),
+            -- 2.20.1: the count columns fit 4 digits ("2034" was cut to "20...") and their headers
+            col("name", "Item", 98),
+            col("bags", "Bags", 40),
+            col("bank", "Bank", 42, "As of when each bank was last opened (and the warband bank)."),
+            col("mail", "Mail", 38, "Attached to mail in the mailbox."),
+            col("ah", "AH", 36, "On the auction house: your auctions still up, as of when you last looked."),
+            col("total", "Total", 44),
             col("each", "Each", 62, "The Scanner module's price: market or lowest buyout, as picked under Valued at. (v): a vendor price, as the auction house has none."),
             col("avgCost", "Avg cost", 62, "Profit & Loss: what the units you hold cost you, on average (by the method you chose there)."),
-            col("ifSold", "If sold", 70, "Profit & Loss: what these units would make if you sold them now, after the 5% cut, minus what they cost. Units with no lot (untraced) are left out."),
+            col("ifSold", "If sold", 64, "Profit & Loss: what these units would make if you sold them now, after the 5% cut, minus what they cost. Units with no lot (untraced) are left out."),
             col("value", "Worth", 0, "Total x Each, at full price (no auction house cut taken off)."),
         }
     end

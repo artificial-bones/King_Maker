@@ -393,4 +393,8 @@ assert ns.Characters()[1].worth != -1
 assert not KM.errorShown, last(L)
 print("REUSE OK")
 
+# 2.20.1: counts fit the narrow columns (4 digits whole, then k/m)
+assert [ns.Count(n) for n in (0, 7, 2034, 9999, 10000, 12345, 99999, 123456, 1000000, 2345678)] ==     ["0", "7", "2034", "9999", "10k", "12.3k", "99.9k", "123k", "1m", "2.3m"]
+print("COUNTS OK")
+
 print("inventory: ok")

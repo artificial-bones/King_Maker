@@ -220,7 +220,7 @@ end
 
 local function flushGot()
     gotPending = false
-    for who, n in pairs(got) do KM.Print(ns, "Got drop data for " .. n .. " mob(s) from " .. who .. ".") end
+    -- 2.20.1: silent, and no guildmate's name (guild sharing never prints)
     wipe(got)
     local now = GetTime()
     for key, t in pairs(lastPartAt) do

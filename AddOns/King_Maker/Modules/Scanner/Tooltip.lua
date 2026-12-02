@@ -241,7 +241,7 @@ function ns.AddTooltipLines(tt, id)
         line(tt, "King Maker", tag or " ", HEAD, tc)
         if says then tt:AddLine(says, tc[1], tc[2], tc[3]) end
         if pr then
-            local age = API.PriceAge(pr.t) .. (pr.from and (", " .. pr.from) or "")
+            local age = API.PriceAge(pr.t) .. (pr.from and ", guild" or "") -- 2.20.1: never a guildmate's name
             line(tt, "Auction house", API.FormatMoney(pr.m or pr.p) .. "  " .. grey(age))
             if not brief then
                 if pr.m then line(tt, "Lowest buyout", API.FormatMoney(pr.p)) end

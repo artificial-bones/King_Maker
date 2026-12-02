@@ -75,7 +75,7 @@ local function heard(v, sender, kind)
         end
         if db.ui.versionNotice ~= false and not told[v] then
             told[v] = true
-            KM.Print("|cffffd200King Maker " .. v .. " is out|r (" .. sender .. " has it); you have " .. KM.version
+            KM.Print("|cffffd200King Maker " .. v .. " is out|r; you have " .. KM.version
                 .. ". Update it in the CurseForge app.")
         end
     end

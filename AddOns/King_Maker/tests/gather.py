@@ -118,7 +118,7 @@ L.execute("RUN_TIMERS()")
 sent = L.eval("SENT"); assert len(sent) == 1 and sent[1].chan == "GUILD" and sent[1].text.startswith("N1423,m,1100,6210,Copper"), sent[1].text
 # receive two new markers from a guildmate, one duplicate
 L.execute('FIRE("CHAT_MSG_ADDON", "GatherKing1", "N1423,h,2000,2000,Peacebloom;1423,m,1100,6210,Copper;1440,f,5000,5000,", "GUILD", "Bob-Realm")')
-L.execute("RUN_TIMERS()"); assert "Got 2 new marker(s) from Bob." in last(L)
+L.execute("RUN_TIMERS()"); assert "Bob" not in last(L), "guild sharing is silent (2.20.1)"
 before = nodes()
 assert L.eval("#GatherKingDB.nodes[1440]") == 1
 shared = L.eval("(function() for _, n in ipairs(GatherKingDB.nodes[1423]) do if n.from == 'Bob' then return n end end end)()")

@@ -191,6 +191,71 @@ function KM.IsMe(name)
     return name:lower() == KM.PlayerName():lower()
 end
 
+---------------------------------------------------------------------------
+-- Addon whispers (2.20.1). Sync answers a guildmate by whisper, a message a second, so a catch-up can still be
+-- going when they log off or switch characters. Every whisper after that made the game tell the sender
+-- "No player named 'X' is currently playing", naming a stranger. Now: whispers to a guildmate the roster shows
+-- offline are dropped (KM.CanWhisper), and that message is hidden for names we whispered for an addon in the
+-- last minute (a real /w to someone offline still shows it).
+---------------------------------------------------------------------------
+
+local whispered = {}      -- lower-case short name -> when an addon whisper last went to it
+local roster, rosterAt, rosterAsked = nil, 0, 0
+
+local function short(name) return (name:gsub("%-.*$", "")):lower() end
+
+local function readRoster()
+    local now = GetTime and GetTime() or 0
+    if roster and now - rosterAt < 5 then return roster end
+    if C_GuildInfo and C_GuildInfo.GuildRoster and now - rosterAsked > 30 then
+        rosterAsked = now
+        pcall(C_GuildInfo.GuildRoster) -- fresh online flags for the next read
+    end
+    roster, rosterAt = {}, now
+    local n = (IsInGuild and IsInGuild() and GetNumGuildMembers) and GetNumGuildMembers() or 0
+    for i = 1, n do
+        local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
+        if type(name) == "string" then roster[short(name)] = online and true or false end
+    end
+    return roster
+end
+
+-- False when the guild roster shows them offline; true otherwise (online, or not a guildmate we can check).
+function KM.CanWhisper(target)
+    if type(target) ~= "string" or target == "" then return false end
+    local ok, r = pcall(readRoster)
+    if ok and r and r[short(target)] == false then return false end
+    return true
+end
+
+-- Call right before an addon whisper goes out.
+function KM.NoteWhisper(target)
+    if type(target) == "string" then whispered[short(target)] = GetTime and GetTime() or 0 end
+end
+
+-- A whisper to someone who left: re-read the roster before the next one.
+local function forgetRoster() rosterAt = -1e9 end
+
+local notFound
+local function hideNotFound(_, _, msg)
+    if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return false end
+    if not notFound then
+        local fmt = ERR_CHAT_PLAYER_NOT_FOUND_S or "No player named '%s' is currently playing."
+        notFound = "^" .. fmt:gsub("([%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%s", "(.+)") .. "$"
+    end
+    local name = msg:match(notFound)
+    if not name then return false end
+    local key = short(name)
+    local t = whispered[key]
+    if t and (GetTime and GetTime() or 0) - t < 60 then
+        forgetRoster()
+        return true
+    end
+    return false
+end
+KM.HideNotFound, KM.ForgetRoster = hideNotFound, forgetRoster -- for the tests
+if ChatFrame_AddMessageEventFilter then pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_SYSTEM", hideNotFound) end
+
 -- Fills what dst lacks from src, at every depth (dst's own values win).
 local function fill(dst, src, depth)
     for k, v in pairs(src) do

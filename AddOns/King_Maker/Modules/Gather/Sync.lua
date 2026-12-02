@@ -55,6 +55,11 @@ local function now() return GetTime and GetTime() or time() end
 -- Returns false if the game throttled the message, so it can be retried.
 local function send(text, channel, target)
     if not C_ChatInfo or not C_ChatInfo.SendAddonMessage then return true end
+    if channel == "WHISPER" then
+        -- 2.20.1: they logged off mid-sync: drop it (the game would tell us "No player named ...")
+        if not KM.CanWhisper(target) then return true end
+        KM.NoteWhisper(target)
+    end
     local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, channel, target)
     local R = Enum and Enum.SendAddonMessageResult
     if ok and R and R.AddonMessageThrottle and result == R.AddonMessageThrottle then
@@ -303,9 +308,7 @@ end
 local summaryPending = false
 local function flushSummary()
     summaryPending = false
-    for sender, n in pairs(received) do
-        KM.Print(ns, "Got " .. n .. " new marker(s) from " .. sender .. ".")
-    end
+    -- 2.20.1: silent, and no guildmate's name (guild sharing never prints)
     wipe(received)
     ns.FlushPins() -- only the markers that came in get pins; the rest stay as they are
 end

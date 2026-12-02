@@ -29,7 +29,7 @@ local function onEnter(self)
     end
     GameTooltip:AddLine(ns.MapName(self.mapID) .. "  " .. ns.FormatCoords(node.x, node.y), 0.8, 0.8, 0.8)
     if node.from then
-        GameTooltip:AddLine("Shared by " .. node.from, 0.4, 0.8, 1)
+        GameTooltip:AddLine("Shared by the guild", 0.4, 0.8, 1) -- 2.20.1: never a guildmate's name
     end
     if node.lastHarvest then
         local mins = math.floor((time() - node.lastHarvest) / 60)

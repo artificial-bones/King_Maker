@@ -165,6 +165,11 @@ local queue, bulk, sending = {}, {}, false
 -- Returns false if the game throttled the message, so it can be retried.
 local function send(text, channel, target)
     if not C_ChatInfo or not C_ChatInfo.SendAddonMessage then return true end
+    if channel == "WHISPER" then
+        -- 2.20.1: they logged off mid catch-up: drop it (the game would tell us "No player named ...")
+        if not KM.CanWhisper(target) then return true end
+        KM.NoteWhisper(target)
+    end
     local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, channel, target)
     local R = Enum and Enum.SendAddonMessageResult
     if ok and R and R.AddonMessageThrottle and result == R.AddonMessageThrottle then
@@ -348,15 +353,7 @@ local function flushSummary(final)
     if not summaryPending then return end
     summaryPending = false
     flushGen = flushGen + 1
-    for who, n in pairs(receivedFrom) do
-        local s = stamps[who]
-        if s and s.by and s.by ~= "" and not KM.IsMe(s.by) then
-            local whose = (s.by == who) and "their scan" or (s.by .. "'s scan")
-            KM.Print(ns, "Synced " .. n .. " newer price(s) from " .. who .. " (" .. whose .. ", " .. API.PriceAge(s.t) .. ").")
-        else
-            KM.Print(ns, "Got " .. n .. " newer price(s) from " .. who .. ".")
-        end
-    end
+    -- 2.20.1: silent. Guild sharing never prints, and never names who sent what.
     local batch = received
     received, receivedFrom = {}, {}
     ns.Fire("GUILD_PRICES", batch)

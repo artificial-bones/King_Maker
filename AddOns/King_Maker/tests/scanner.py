@@ -343,7 +343,7 @@ L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "P2589:5:1;4338:333:" .. (NOW 
 L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "P4339:333:999999999", "GUILD", "Bob-Realm"); RUN_TIMERS()')
 assert L.eval("ScannerKingDB.prices[4339]") is None
 assert price(2589) == 120 and price(4338) == 333 and L.eval("ScannerKingDB.prices[4338].from") == "Bob"
-assert "newer price" in last(L), last(L)
+assert "newer price" not in last(L) and "Bob" not in last(L), "guild sharing is silent (2.20.1)"
 # Bob's prices aren't re-shared by us
 L.execute("SENT = {}"); sk("sync")
 L.execute("RUN_TIMERS()")
@@ -355,6 +355,22 @@ L.execute('SENT = {}; FIRE("CHAT_MSG_ADDON", "ScannerKing1", "H", "GUILD", "Amy-
 sk("sync off"); assert L.eval("ScannerKingDB.sync.guild") is False
 sk("sync on"); assert L.eval("ScannerKingDB.sync.guild") is True
 print("SYNC OK")
+
+# 2.20.1: a guildmate who logged off mid catch-up isn't whispered, and "No player named" for an addon whisper is hidden
+L.execute('GUILD_ROSTER = { { name = "Amy-Realm", class = "MAGE", online = false }, { name = "Cal-Realm", class = "MAGE" } }')
+KM.ForgetRoster()
+assert KM.CanWhisper("Amy-Realm") is False and KM.CanWhisper("Cal-Realm") is True
+assert KM.CanWhisper("Stranger-Realm") is True, "not in the roster: can't tell, so allowed"
+L.execute('NOW = NOW + 120; SENT = {}; FIRE("CHAT_MSG_ADDON", "ScannerKing1", "H", "GUILD", "Amy-Realm"); RUN_TIMERS()')
+assert len(L.eval("SENT")) == 0, "Amy is offline: nothing whispered"
+L.execute('SENT = {}; FIRE("CHAT_MSG_ADDON", "ScannerKing1", "H", "GUILD", "Cal-Realm"); RUN_TIMERS()')
+assert L.eval("SENT[1].target") == "Cal-Realm"
+hide = lambda msg: KM.HideNotFound(None, "CHAT_MSG_SYSTEM", msg)
+assert hide("No player named 'Cal' is currently playing.") is True, "we whispered Cal for the addon: hidden"
+assert hide("No player named 'Zed' is currently playing.") is False, "a name we never whispered: shown"
+assert hide("Cal has come online.") is False
+L.execute("GUILD_ROSTER = nil"); KM.ForgetRoster()
+print("WHISPER OFFLINE OK")
 
 # 2.11 catching up at login: the newest scan in the guild reaches whoever logs in, passed on by anyone online
 def sent_list(LL):
@@ -398,7 +414,7 @@ L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "%s", "WHISPER", "Gus-Realm")'
 L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "S%sAnn", "WHISPER", "Gus-Realm"); RUN_TIMERS()' % P(newer))
 assert price(5555) == 4242 and L.eval("ScannerKingDB.prices[5555].from") == "Ann"
 assert L.eval("ScannerKingDB.sync.stamp.t") == newer and L.eval("ScannerKingDB.sync.stamp.by") == "Ann"
-assert any("Synced 1 newer price(s) from Gus (Ann's scan" in o for o in outputs(L)), outputs(L)[-3:]
+assert not any("Gus" in o or "Ann" in o for o in outputs(L)), outputs(L)[-3:]
 # our own price never comes back to us as someone else's
 mine = L.eval("{ { id = 2589, p = 1, t = %d } }" % (newer + 1))
 L.execute('FIRE("CHAT_MSG_ADDON", "ScannerKing1", "%s", "WHISPER", "Gus-Realm"); RUN_TIMERS()' % list(ns.PackPrices(mine, "Y" + me + ":").values())[0])
@@ -867,7 +883,7 @@ TT_HOOK(TT, { id = 13463 })
 lines = [L7.eval("TT.lines")[i] for i in range(1, len(L7.eval("TT.lines")) + 1)]
 row = lambda k: next((l for l in lines if l.startswith(k + "|")), None)
 assert lines[1] == "King Maker|AUCTION" and lines[2].startswith("Pays ") and "more than vendoring" in lines[2], lines
-assert "2 h ago, Abram Gaunt" in row("Auction house"), lines
+assert "2 h ago, guild" in row("Auction house") and "Abram" not in row("Auction house"), lines
 assert row("Vendor") and row("Vendors sell"), lines
 d = row("Drops")
 assert d.index("Flamebringer Stalker") < d.index("Scorpid") < d.index("+1 more") and "15%" in d and "Dust Stormer" not in d, d

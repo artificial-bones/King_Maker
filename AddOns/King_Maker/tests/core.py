@@ -532,7 +532,7 @@ assert KM.CompareVersions("2.10.0", "2.9.9") == 1 and KM.CompareVersions("2.6", 
 assert KM.CompareVersions("abc", "2.6.0") is None
 # a guildmate with a newer one: one line, once per session per version; /km version names them
 L.execute("RECV('KingMaker1', 'V99.0.0', 'Bob-Realm')")
-assert "King Maker 99.0.0 is out" in last(L) and "Bob has it" in last(L) and ver in last(L), last(L)
+assert "King Maker 99.0.0 is out" in last(L) and "Bob" not in last(L) and ver in last(L), last(L)
 n = len(outputs(L))
 L.execute("RECV('KingMaker1', 'R99.0.0', 'Ann-Realm')")
 assert len(outputs(L)) == n, "the same version isn't announced twice"

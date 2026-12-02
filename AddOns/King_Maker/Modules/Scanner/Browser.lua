@@ -221,7 +221,7 @@ local function refreshTiles(c)
     c.tiles[3]:Set("Market prices", KM.Commas(market), "from full scans")
     local s = ns.Stamp()
     local sub = not (IsInGuild and IsInGuild()) and "not in a guild"
-        or (s.t > 0 and ("newest scan: " .. (KM.IsMe(s.by) and "yours" or (s.by or "?")) .. ", " .. API.PriceAge(s.t)))
+        or (s.t > 0 and ("newest scan: " .. (KM.IsMe(s.by) and "yours" or "a guildmate's") .. ", " .. API.PriceAge(s.t)))
         or "newest price wins"
     c.tiles[4]:Set("Guild sharing", ns.db.sync.guild and "On" or "Off", sub, ns.db.sync.guild and C.text or C.dim)
 end
@@ -261,7 +261,7 @@ local function fillRow(r, e, cells)
     cells.market:SetText(e.m and API.FormatMoney(e.m) or "|cff808080-|r")
     cells.price:SetText(API.FormatMoney(e.p))
     cells.qty:SetText(e.q and KM.Commas(e.q) or "")
-    cells.age:SetText(UI.Hex(C.muted) .. API.PriceAge(e.t) .. (e.from and (" (" .. e.from .. ")") or "") .. "|r")
+    cells.age:SetText(UI.Hex(C.muted) .. API.PriceAge(e.t) .. (e.from and " (guild)" or "") .. "|r")
     if cells.faction then
         cells.faction:SetText(e.f and API.FormatMoney(e.f) or "|cff808080-|r")
         cells.diff:SetText(diffText(e.diff))
