@@ -318,18 +318,50 @@ local function selectedRow()
     return list[1]
 end
 
-local function drawChart(item)
+-- One item's price history: { { time, price } }, oldest first.
+local function history(item)
+    local out = {}
+    local h = item and EconKing and EconKing.GetHistory and ns.Call(EconKing.GetHistory, item)
+    for _, v in ipairs(type(h) == "table" and h or {}) do
+        local p = type(v) == "table" and (v[2] or v[3])
+        if v[1] and p then out[#out + 1] = { v[1], p } end
+    end
+    return out
+end
+
+-- Dedicated Study's chart: the average of the four essences, a point a day (each essence at its latest price that
+-- day or before; a day counts once all four have a price). The value uses the same average.
+function ns.StudyHistory()
+    local DAYS = 86400
+    local series, days = {}, {}
+    for i, id in ipairs(ns.STUDY.essences) do
+        series[i] = history(id)
+        for _, p in ipairs(series[i]) do days[math.floor(p[1] / DAYS)] = true end
+    end
+    local order = {}
+    for d in pairs(days) do order[#order + 1] = d end
+    table.sort(order)
+    local at, last, pts = {}, {}, {}
+    for _, d in ipairs(order) do
+        local stop = (d + 1) * DAYS
+        local sum, n, t = 0, 0, 0
+        for i, s in ipairs(series) do
+            local j = at[i] or 1
+            while s[j] and s[j][1] < stop do last[i] = s[j]; j = j + 1 end
+            at[i] = j
+            if last[i] then sum, n, t = sum + last[i][2], n + 1, math.max(t, last[i][1]) end
+        end
+        if n == #series then pts[#pts + 1] = { t, sum / n } end
+    end
+    return pts
+end
+
+local function drawChart(item, study)
     local g = detail.chart
     if not g then return end
-    local pts = {}
-    if item and EconKing and EconKing.GetHistory then
-        local h = ns.Call(EconKing.GetHistory, item) or {}
-        for i = math.max(1, #h - 59), #h do
-            local v = h[i]
-            local p = v and (v[2] or v[3])
-            if v and v[1] and p then pts[#pts + 1] = { v[1], p } end
-        end
-    end
+    if detail.chartHead then detail.chartHead:SetText(study and "AVERAGE ESSENCE PRICE" or "PRICE") end
+    local pts = study and ns.StudyHistory() or history(item)
+    while #pts > 60 do table.remove(pts, 1) end
     local tmin, tmax = pts[1] and pts[1][1] or ns.Now() - 86400, pts[#pts] and pts[#pts][1] or ns.Now()
     if tmax <= tmin then tmin = tmax - 86400 end
     KM.Safe(g.Draw, g, { tmin = tmin, tmax = tmax, emptyText = "No price history yet: scan at the auction house",
@@ -366,17 +398,17 @@ local function drawDetail()
     local function add(a, b) rows[#rows + 1] = { a, b } end
     local item = v and v.item
     if v and v.study then
-        -- Dedicated Study: a random essence, valued at the chance-weighted average
+        -- Dedicated Study: one random essence, 2 to 4 of it, valued at the average of the four
         local st = ns.db.study
-        add("Make", string.format("Elemental Essence x%.2f", v.made) .. grey(st.casts > 0 and "   your average" or "   2 to 4, random"))
+        add("Make", string.format("Elemental Essence x%.2f", v.made) .. grey("   2 to 4 of one, on average"))
         if v.skillUp then add("This character", hex(C.warn, "+1 skill in your lowest profession, no essences")) end
-        add("Each essence", (v.missing and hex(C.bad, "no price for " .. ns.ItemName(v.missing)) or short(v.price)) .. grey("   weighted by the odds"))
-        local odds = {}
-        for i, e in ipairs(ns.StudyList()) do
-            if i > 4 then break end
-            odds[#odds + 1] = ns.ItemName(e.id):gsub("^Essence of ", "") .. " " .. math.floor(e.p * 100 + 0.5) .. "%"
+        add("Each essence", (v.missing and hex(C.bad, "no price for " .. ns.ItemName(v.missing)) or short(v.price)) .. grey("   the average of the four"))
+        local prices = {}
+        for _, id in ipairs(ns.STUDY.essences) do
+            local p = KM.mods.Market and ns.Call(KM.mods.Market.AHPrice, id)
+            prices[#prices + 1] = ns.ItemName(id):gsub("^Essence of ", "") .. " " .. (p and short(p) or grey("?"))
         end
-        add("Odds", table.concat(odds, ", "))
+        add("Prices", table.concat(prices, ", "))
         add("Profit each", signed(v.profit) .. grey("   no materials, after the 5% cut"))
         local dur = ns.Dur(spell)
         add("Per week", signed(v.perWeek) .. grey(string.format("   %.2f casts (1 / %s)", 7 * 86400 / dur, ns.Duration(dur))))
@@ -420,8 +452,8 @@ local function drawDetail()
         cells.day:SetText(signed(c.perDay) .. grey(" (" .. ns.Duration(c.dur) .. ")"))
     end)
     detail.choices.emptyText = row.unread and "" or "Scan at the auction house for prices."
-    detail.hist:SetShown(item and KM.pages and KM.pages.history and true or false)
-    drawChart(item)
+    detail.hist:SetShown(item and not (v and v.study) and KM.pages and KM.pages.history and true or false)
+    drawChart(item, v and v.study)
 end
 
 ---------------------------------------------------------------------------
@@ -542,6 +574,7 @@ local function buildDetail(c)
     detail.choices:SetHeight(20 + 18 * 4)
     local ph = UI.Heading(right, "Price")
     ph:SetPoint("TOPLEFT", 10, -122)
+    detail.chartHead = ph
     detail.chart = createChart(right, 356, 54)
     if detail.chart and detail.chart.frame then detail.chart.frame:SetPoint("TOPLEFT", 4, -132) end
 end

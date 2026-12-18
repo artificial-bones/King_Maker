@@ -49,20 +49,15 @@ local function isVendor(id)
     return m and m.VENDOR_ITEMS and m.VENDOR_ITEMS[id] and true or false
 end
 
--- Dedicated Study's odds: { [item] = chance } and the average essences a cast gives. Each of the four Elemental
--- Essences starts with one imagined drop and the count with two imagined casts at the middle of 2-4, then every
--- counted cast (db.study) is added: the first casts can't swing it, and after a few dozen it's the player's own.
+-- Dedicated Study's odds: { [item] = chance } and the average essences a cast gives. A cast gives one of the four
+-- Elemental Essences, 2 to 4 of it: even odds over the four, the middle of 2-4 each. 2.21: fixed, no longer blended
+-- with the counted casts (a dozen casts of mostly Water made Water look like a third of every cast). The counts in
+-- db.study are still kept and shown.
 function ns.StudyOdds()
     local S = ns.STUDY
-    local st = ns.db and ns.db.study or { casts = 0, got = 0, items = {} }
-    local n, total = {}, 0
-    for _, id in ipairs(S.essences) do n[id] = 1 end
-    for id, k in pairs(st.items or {}) do n[id] = (n[id] or 0) + k end
-    for _, k in pairs(n) do total = total + k end
     local odds = {}
-    for id, k in pairs(n) do odds[id] = k / total end
-    local avg = ((S.min + S.max) / 2 * 2 + (st.got or 0)) / (2 + (st.casts or 0))
-    return odds, avg
+    for _, id in ipairs(S.essences) do odds[id] = 1 / #S.essences end
+    return odds, (S.min + S.max) / 2
 end
 
 -- The essences by chance, most likely first: { { id, p, price } }.

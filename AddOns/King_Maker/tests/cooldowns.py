@@ -430,7 +430,7 @@ assert S.casts == 1 and S.got == 4 and S["items"][7080] == 3 and S["items"][7082
 assert any("Dedicated Study gave 1 Essence of Air, 3 Essence of Water" in o for o in outputs(L))
 assert me().cds.study.ready > NOW() and me().cds.study.est
 odds, avg = ns.StudyOdds()
-assert abs(avg - (6 + 4) / 3) < 1e-9 and abs(odds[7080] - 4 / 8) < 1e-9 and abs(odds[7078] - 1 / 8) < 1e-9
+assert avg == 3 and all(abs(odds[i] - 0.25) < 1e-9 for i in (7080, 7076, 7082, 7078)), "counted casts don't move the odds"
 # nothing new in the bags: nothing recorded
 L.execute("ADVANCE(23 * 3600); FIRE('UNIT_SPELLCAST_START', 'player', 'Cast-10', 1225469); FIRE('UNIT_SPELLCAST_SUCCEEDED', 'player', 'Cast-10', 1225469); RUN_TIMERS()")
 assert db().study.casts == 1 and not ns.StudyPending()
@@ -445,7 +445,21 @@ L.execute("SLASH('/km cooldowns')")
 L.execute("CooldownKingDB.ui.selected = 'Jay-Forever|study'"); KM.Refresh('cooldowns')
 assert not KM.errorShown, last(L)
 texts = [x for x in L.eval("TEXTS()").values() if isinstance(x, str)]
-assert any("Elemental Essence x3.33" in x for x in texts) and any("Water 50%" in x for x in texts), "the detail panel"
+assert any("Elemental Essence x3.00" in x for x in texts), "the detail panel"
+assert any(x.startswith("Water ") and "Earth " in x and "Fire " in x for x in texts), "the four prices"
+assert any(x == "AVERAGE ESSENCE PRICE" for x in texts), "the chart is the average of the four"
+# the chart: a point a day once all four have a price, each at its latest price that day or before
+L.execute("""
+_G.__realHist = EconKing.GetHistory
+local D = 86400
+local H = { [7080] = { { 10 * D, 400 }, { 11 * D + 5, 800 } }, [7076] = { { 10 * D + 9, 400 } },
+            [7082] = { { 9 * D, 400 }, { 11 * D, nil, 1200 } }, [7078] = { { 10 * D + 1, 400 } } }
+EconKing.GetHistory = function(id) return H[id] end
+""")
+pts = ns.StudyHistory()
+assert len(pts) == 2, "day 9 lacks three essences, days 10 and 11 count"
+assert pts[1][2] == 400 and pts[2][2] == (800 + 400 + 1200 + 400) / 4 and pts[2][1] == 11 * 86400 + 5
+L.execute("EconKing.GetHistory = _G.__realHist")
 print("STUDY OK")
 
 # --- 19. nothing crafts ---------------------------------------------------------------------------------------------

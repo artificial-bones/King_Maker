@@ -234,17 +234,14 @@ function ns.InitDB()
     db.ui = db.ui or {}
     db.ui.button, db.ui.buttonAngle = nil, nil -- 1.x minimap button: the King Maker crown replaces it
     if db.ui.tooltip == nil then db.ui.tooltip = true end
-    if db.ui.sources == nil then db.ui.sources = true end -- tooltip: Vendor, Drops, Used in
+    if db.ui.sources == nil then db.ui.sources = true end -- tooltip: Vendor, Vendors sell (Drops, Used in gone in 2.21.0)
     if db.ui.neutral == nil then db.ui.neutral = true end -- tooltip: the neutral auction house's price, once you have one
-    db.ui.tip = db.ui.tip or {} -- tooltip rows: best crafts, craft cost, recipe items, disenchant, short
-    for k, v in pairs({ crafts = false, make = true, pattern = true, de = true, short = false }) do
+    db.ui.tip = db.ui.tip or {} -- tooltip rows: craft cost, recipe items, disenchant, short
+    for k, v in pairs({ make = true, pattern = true, de = true, short = false }) do
         if db.ui.tip[k] == nil then db.ui.tip[k] = v end
     end
     db.ui.tip.goal = nil -- 2.14.0: the Shopping list row went with Shopping
-    if (db.ui.tipVersion or 1) < 2 then -- 2.5.0: the 3 best crafts under Used in crowded the tooltip; off by default
-        db.ui.tip.crafts = false
-        db.ui.tipVersion = 2
-    end
+    db.ui.tip.crafts, db.ui.tipVersion = nil, nil -- 2.21.0: the best crafts (under Used in) left the tooltip
     db.sync = db.sync or {}
     if db.sync.guild == nil then db.sync.guild = true end
     if db.sync.full == nil then db.sync.full = false end
@@ -285,7 +282,7 @@ SlashCmdList.SCANNERKING = function(msg)
             else ns.db.ui.tip[key] = not ns.db.ui.tip[key] end
             KM.Print(ns, "Tooltip " .. key .. ": " .. (ns.db.ui.tip[key] and "on." or "off."))
         else
-            KM.Print(ns, "/sk tip crafts|make|pattern|de|short [on|off]")
+            KM.Print(ns, "/sk tip make|pattern|de|short [on|off]")
         end
     elseif cmd == "house" then
         local arg = (msg or ""):lower():match("^%s*%S+%s+(%S+)")
@@ -309,7 +306,7 @@ SlashCmdList.SCANNERKING = function(msg)
         local arg = (msg or ""):lower():match("^%s*%S+%s+(%S+)")
         if arg == "on" then ns.db.ui.sources = true elseif arg == "off" then ns.db.ui.sources = false
         else ns.db.ui.sources = not ns.db.ui.sources end
-        KM.Print(ns, "Vendor, drops and recipes in item tooltips " .. (ns.db.ui.sources and "on." or "off."))
+        KM.Print(ns, "Vendor prices in item tooltips " .. (ns.db.ui.sources and "on." or "off."))
     elseif cmd == "sync" then
         local arg = (msg or ""):lower():match("^%s*%S+%s+(%S+)")
         local arg2 = (msg or ""):lower():match("^%s*%S+%s+%S+%s+(%S+)")
@@ -356,7 +353,7 @@ SlashCmdList.SCANNERKING = function(msg)
         KM.Print(ns, "/sk material   force a quick scan of Trade Goods and watched items only")
         KM.Print(ns, "/sk market   force a quick scan of those plus the professions ticked on Crafting Profits")
         KM.Print(ns, "/sk tooltip [on|off]   prices in item tooltips")
-        KM.Print(ns, "/sk sources [on|off]   vendor price, drops and recipes in item tooltips")
+        KM.Print(ns, "/sk sources [on|off]   vendor prices in item tooltips")
         KM.Print(ns, "/sk tip crafts|make|pattern|de|short [on|off]   more tooltip rows; short = details with Shift")
         KM.Print(ns, "/sk status   how many prices you have and how old")
         KM.Print(ns, "/sk neutral [on|off|clear]   neutral auction house prices in tooltips; clear forgets them")

@@ -132,6 +132,14 @@ ns.BONUS_ITEMS = {
     [7912] = "Solid Stone", [12365] = "Dense Stone",
 }
 
+-- Herbs that can also come as a bonus out of another herb, so they name a node only when nothing else in the
+-- loot does. Forever's hotfix of 17 December 2026: high-level herbs (Gromsblood, Golden Sansam, Dreamfoil,
+-- Mountain Silversage, Plaguebloom, Icecap, Black Lotus, Demonsage, Marefoil) have a 1-3% chance to also
+-- contain 1 Black Lotus. The same hotfix doubled the herbs per node (Core.lua migrateHerbs).
+ns.SIDE_LOOT = { [13468] = true } -- Black Lotus
+ns.LOTUS_HOSTS = { "gromsblood", "golden sansam", "dreamfoil", "silversage", "plaguebloom", "icecap",
+    "demonsage", "marefoil" }
+
 -- Gather spells, matched by name so it keeps working if Forever uses
 -- different spell IDs than classic.
 ns.GATHER_SPELLS = {

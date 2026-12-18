@@ -86,9 +86,13 @@ local function onLoot()
     local tkey, tknown = ns.LookupKnown(p.target)
     if tknown and tknown[1] == p.t then nodeName = tkey end
     local best -- the most exact known name among the loot (Heavy Thorium over Thorium)
+    local side -- a bonus Black Lotus out of another herb: the node's name only if nothing else gives one
     for slot = 1, GetNumLootItems() do
         local itemID = itemIDFromLink(GetLootSlotLink(slot))
-        if not nodeName and itemID and not ns.BONUS_ITEMS[itemID] then
+        if not nodeName and itemID and ns.SIDE_LOOT[itemID] then
+            local key = ns.ITEM_TO_KEY[itemID]
+            if key and ns.KNOWN[key][1] == p.t then side = key end
+        elseif not nodeName and itemID and not ns.BONUS_ITEMS[itemID] then
             local key = ns.ITEM_TO_KEY[itemID]
             if key and ns.KNOWN[key][1] == p.t then
                 if not best or not ns.KNOWN[best] or #key > #best then best, nodeItem = key, nil end
@@ -100,7 +104,7 @@ local function onLoot()
             end
         end
     end
-    if not nodeName then nodeName = best end
+    if not nodeName then nodeName = best or side end
 
     local node
     if p.record then

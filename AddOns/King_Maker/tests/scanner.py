@@ -734,7 +734,7 @@ TT_HOOK(TT, { id = 2589 })
 lines = [L4.eval("TT.lines")[i] for i in range(1, len(L4.eval("TT.lines")) + 1)]
 assert lines[0] == " " and lines[1] == "King Maker| ", lines        # a gap, then the header (no vendor price: no tag)
 assert lines[2].startswith("Auction house|") and ("min ago" in lines[2] or "just now" in lines[2]), lines
-assert lines[3].startswith("Lowest buyout|") and lines[4] == "Listed|100 in 4 auctions", lines
+assert lines[3].startswith("You get|") and lines[4].startswith("Lowest buyout|") and lines[5] == "Listed|100 in 4 auctions", lines
 assert lines[-1] == "econ 2589"
 # the same item again before the tooltip is cleared adds nothing
 L4.execute("TT.lines = {}; TT_HOOK(TT, { id = 2589 })"); assert len(L4.eval("TT.lines")) == 0
@@ -864,7 +864,8 @@ assert L6.eval("ScannerKingDB.prices[2770].p") == 42 and L6.eval("ScannerKingDB.
 assert L6.eval("(ScannerKing.GetPrice(2770))") == 42 and L6.eval("ScannerKingDB.ui.tooltip") is True
 print("INITDB OK")
 
-# King Maker's section with everything in it: which pays more, vendor, drops, recipes, what you own
+# King Maker's section: which pays more, the price, what a sale pays after the cut, vendor, what you own.
+# About gold only: no Drops or Used in (2.21.0), even with the mobs and recipes known
 L7, KM7 = fresh(only=["Scanner", "Econ", "Farm", "Market", "Inventory"], seed="""
 ITEM(13463, "Dreamfoil", { sell = 100, class = 7, subclass = 9 })
 ScannerKingDB = { prices = { [13463] = { p = 3589, m = 3594, q = 722, n = 31, t = (GetServerTime and GetServerTime() or time()) - 7200, from = "Abram Gaunt" } } }
@@ -885,22 +886,21 @@ row = lambda k: next((l for l in lines if l.startswith(k + "|")), None)
 assert lines[1] == "King Maker|AUCTION" and lines[2].startswith("Pays ") and "more than vendoring" in lines[2], lines
 assert "2 h ago, guild" in row("Auction house") and "Abram" not in row("Auction house"), lines
 assert row("Vendor") and row("Vendors sell"), lines
-d = row("Drops")
-assert d.index("Flamebringer Stalker") < d.index("Scorpid") < d.index("+1 more") and "15%" in d and "Dust Stormer" not in d, d
-assert row("Used in").startswith("Used in|Alchemy ("), lines
+assert row("Drops") is None and row("Used in") is None, lines
+assert row("You get") == "You get|" + L7.eval("ScannerKing.FormatMoney(3414)") + "  |cff8c8c8cafter the 5% cut|r", lines
 assert row("You own").startswith("You own|12") and any("bags 4, bank 8" in l for l in lines), lines
 order = [l.split("|")[0] for l in lines]
-assert order.index("Listed") < order.index("Vendor") < order.index("Drops") < order.index("You own"), order
-# a vendor pays more: VENDOR, and /sk sources off drops Vendor / Drops / Used in
+assert order.index("Auction house") < order.index("You get") < order.index("Listed") < order.index("Vendor") < order.index("You own"), order
+# a vendor pays more: VENDOR, and /sk sources off drops the Vendor rows
 L7.execute("ITEMS[13463].sell = 9000; TT.lines = {}; TT.skItem = nil; TT_HOOK(TT, { id = 13463 })")
 assert L7.eval("TT.lines[2]") == "King Maker|VENDOR" and L7.eval("TT.lines[3]").startswith("Vendor it: ")
 L7.eval("SlashCmdList.SCANNERKING")("sources off"); assert L7.eval("ScannerKingDB.ui.sources") is False
 L7.execute("TT.lines = {}; TT.skItem = nil; TT_HOOK(TT, { id = 13463 })")
 lines = [L7.eval("TT.lines")[i] for i in range(1, len(L7.eval("TT.lines")) + 1)]
-assert not any(l.split("|")[0] in ("Vendor", "Drops", "Used in") for l in lines) and row("Auction house"), lines
+assert not any(l.split("|")[0] in ("Vendor", "Vendors sell") for l in lines) and row("Auction house"), lines
 print("SECTION OK")
 
-# The crafting rows: best crafts, craft cost and who can craft it, recipe items, disenchant, Shift
+# The crafting rows: craft cost and who can craft it, recipe items, disenchant, Shift
 L8, KM8 = fresh(only=["Scanner", "Econ", "Farm", "Market", "Inventory"], seed="""
 ITEM(13463, "Dreamfoil", { sell = 100, class = 7, subclass = 9 })
 ITEM(99004, "Fake Elixir", { sell = 10 }); ITEM(99006, "Fake Cloth", { sell = 10 }); ITEM(99008, "Fake Flask", { sell = 10 })
@@ -934,21 +934,10 @@ def row8(lines, k):
     return next((l for l in lines if l.split("|")[0] == k), None)
 sk8 = L8.eval("SlashCmdList.SCANNERKING")
 
-# the 3 best crafts are off by default (and turned off once for existing settings)
-assert L8.eval("ScannerKingDB.ui.tip.crafts") is False and not any("Fake Flask" in l for l in hover8(13463))
-sk8("tip crafts on")
-Lm, _ = fresh(only=["Scanner"], seed="ScannerKingDB = { prices = {}, ui = { tip = { crafts = true } } }")
-assert Lm.eval("ScannerKingDB.ui.tip.crafts") is False and Lm.eval("ScannerKingDB.ui.tipVersion") == 2
+# no "best crafts" list any more; an old setting for it is cleared
+assert not any("Fake Flask" in l for l in hover8(13463)) and row8(hover8(13463), "Used in") is None
 Lm, _ = fresh(only=["Scanner"], seed="ScannerKingDB = { prices = {}, ui = { tipVersion = 2, tip = { crafts = true } } }")
-assert Lm.eval("ScannerKingDB.ui.tip.crafts") is True   # turned back on after the change: stays on
-# Dreamfoil: Used in, then the 3 best crafts, profit first (Fake Flask, Fake Elixir x2, Fake Cloth at a loss);
-# Fake Potion has no profit (a reagent without a price) so it isn't in the top 3
-lines = hover8(13463)
-i = [l.split("|")[0] for l in lines].index("Used in")
-top = lines[i + 1:i + 4]
-assert "Fake Flask" in top[0] and "Fake Elixir" in top[1] and " x2" in top[1] and "Fake Cloth" in top[2], top
-assert "4cff4cprofit" in top[0] and "ff5050loss" in top[2], top   # profit in green, loss in red, in words
-assert not any("Fake Potion" in l for l in lines), lines
+assert Lm.eval("ScannerKingDB.ui.tip.crafts") is None and Lm.eval("ScannerKingDB.ui.tipVersion") is None
 
 # Fake Flask: craft cost from Dreamfoil's price, the profit, and Alt Two can make it (trainer recipe, skill 300)
 lines = hover8(99008)
@@ -997,15 +986,14 @@ assert lines[1] == "King Maker|DISENCHANT" and "more than vendoring" in lines[2]
 assert row8(lines, "Disenchant") and not row8(lines, "Auction house"), lines
 
 # /sk tip turns a row off
-sk8("tip crafts off"); assert L8.eval("ScannerKingDB.ui.tip.crafts") is False
-assert not any("Fake Flask" in l for l in hover8(13463))
-sk8("tip crafts on")
+sk8("tip de off"); assert row8(hover8(99100), "Disenchant") is None
+sk8("tip de on")
 
 # Short tooltip: verdict, price and the total you own; Shift shows the rest
 sk8("tip short on")
 L8.execute("SHIFT = false")
 lines = hover8(13463)
-assert "Hold Shift for details" in lines and row8(lines, "Drops") is None and row8(lines, "Used in") is None, lines
+assert "Hold Shift for details" in lines and row8(lines, "You get") is None, lines
 assert row8(lines, "Auction house") and row8(lines, "You own") and not any("bags 12" in l for l in lines), lines
 # the disenchant value and returns show on the short tooltip too
 lines = hover8(99100)
@@ -1017,7 +1005,7 @@ assert "some unpriced" in row8(lines, "Disenchant") and any("(rare)" in l and "n
 L8.execute("ScannerKingDB.prices[10978] = { p = 1000, t = NOW }"); KM8.mods.Scanner.ClearTooltipCache()
 L8.execute("SHIFT = true")
 lines = hover8(13463)
-assert "Hold Shift for details" not in lines and row8(lines, "Used in") and any("bags 12" in l for l in lines), lines
+assert "Hold Shift for details" not in lines and row8(lines, "You get") and any("bags 12" in l for l in lines), lines
 L8.execute("SHIFT = false"); sk8("tip short off")
 print("CRAFT ROWS OK")
 

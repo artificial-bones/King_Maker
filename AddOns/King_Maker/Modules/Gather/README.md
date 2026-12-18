@@ -10,6 +10,7 @@ Since King Maker 2.0 it has no minimap button or settings panel of its own: its 
 
 | What | Where |
 |---|---|
+| Which nodes show: tick types and names on the map itself | The **filter button** in the world map's top-right corner |
 | Every option: profiles, node types, display, only these names, delete markers, export and import | King Maker window, **Farming > Gathering** (`/gt settings`, `/km gathering`) |
 | What you gather, its value and gold per hour | King Maker's **Farm Tracker**: the crown's **Farm Tracker** quick action, the Gathering page tick, `/farm` or `/gt ledger` |
 | Switch profile | Right-click the King Maker crown: **Switch gathering profile** (a menu of your profiles) |
@@ -37,6 +38,7 @@ Stand at the node and type one of these:
 | `/gt auto on` / `/gt auto off` | Automatically tags mining and herb nodes when you harvest them (on by default) |
 | `/gt sync on` / `/gt sync off` | Shares markers with guildmates running King Maker or Gather King (on by default) |
 | `/gt only thorium, mithril` | Only shows markers with these names (`/gt only all` shows everything again) |
+| `/gt mapbutton off` / `/gt mapbutton on` | Hides or shows the filter button on the world map (`reset` puts it back in its corner, `status` says what the game reports) |
 | `/gt profile` | Lists your profiles. `/gt profile <name>` switches, `/gt profile new <name>` creates, `/gt profile delete <name>` deletes |
 | `/gt minimap on` / `/gt minimap off` | Shows or hides markers on the minimap |
 | `/gt opacity 50` | How solid minimap markers are, 10 to 100%. (default 100%) |
@@ -49,6 +51,24 @@ Stand at the node and type one of these:
 Parentheses are fine too: `/gt mine (thorium)` works the same.
 
 Hover a marker to see its name and coordinates.
+
+### Filtering the map
+
+Open your world map and click the small mining-pick button in its top-right corner (under Questie's and ShortestPath's buttons, if you
+have them). A panel opens next to it:
+
+- A tick for each **type** (Mining, Herb, Fishing, Treasure) and, under it, one for each **name** you have markers for
+  on the map you're looking at, with how many there are. Untick Copper and every Copper marker leaves the map and the
+  minimap; tick it again and they're back.
+- **All** / **None** next to a type tick every name under it on or off.
+- **All zones** lists the names from every zone, not only this map.
+- **Guild** and **Minimap**: show guildmates' markers, show markers on the minimap.
+- **Show all** ticks everything again. **More options** opens the Gathering page.
+- The button at the top shows your **profile**: click it to switch. Each profile keeps its own ticks, so a
+  "Thorium run" profile can show nothing but Thorium.
+
+The panel stays open or closed the way you left it, and closes with the map. Shift-drag the button to move it if
+another addon's button sits there. `/gt mapbutton off` (or the tick on the Gathering page) hides it.
 
 ### Deleting markers
 
@@ -89,6 +109,11 @@ Harvested 24 times (you: 9, guild: 15)
 ```
 
 The % is how often each item dropped at that spot, and avg is how many you got when it did. With guild sync on, guildmates' harvests of the same spot are added in, so the numbers come from everyone. Each person's counts are kept separately and replaced when they send an update, so nothing is counted twice.
+
+**Herbs since the 17 December 2026 hotfix.** Forever doubled the herbs you get per node, so herb markers' stats
+started over in King Maker 2.21 (the old averages were half of what you get now). High-level herbs can also give a
+bonus Black Lotus now: it shows in the stats, but it never renames your Dreamfoil or Icecap marker to "Black Lotus",
+and markers it had already renamed get their herb back.
 
 ### Auction prices
 

@@ -7,6 +7,7 @@ local API = ns.API
 --   King Maker                                   AUCTION   <- header; AUCTION or VENDOR: which pays more
 --   Pays 34s 20c more than vendoring.                      <- after the auction house's 5% cut
 --   Auction house   35s 94c  2 h ago                       <- market price (else lowest), when it was scanned
+--   You get       what a sale pays you after the 5% cut
 --   Lowest buyout / Listed
 --   Neutral AH    12g 30s  -15%  2 h ago                   <- only once you've scanned a neutral auction house:
 --                                                            its price and how it compares with your faction's
@@ -21,8 +22,6 @@ local API = ns.API
 --   Materials to craft  crafted gear, potions, bags (not materials): what one costs to make, then whether crafting
 --                 one to sell makes or loses money (or buying is cheaper); You can craft it: who
 --   Teaches       a recipe item: what it teaches, who knows it, who can learn it, whose skill is too low
---   Drops         the mobs with the best drop chance (Farm: your kills and your guild's, QuestieDB)
---   Used in       professions with recipes that take it (and, when ticked, the 3 most valuable things made from it)
 --   You own       how many, and on which character (Inventory's provider), then anyone else's lines
 -- The crafting rows come from TooltipCraft.lua. Each group can be switched off (ui.tip, /sk tip), and the short
 -- tooltip shows only the header, verdict, price and what you own until you hold Shift.
@@ -31,7 +30,8 @@ local API = ns.API
 --
 --   ScannerKing.AddTooltipProvider("Econ_King", function(tooltip, itemID) ... end)
 --
--- /sk tooltip off hides the prices and the header; /sk sources off hides Vendor / Drops / Used in.
+-- It's about gold only: what the auction house, a vendor or disenchanting pays (2.21.0 dropped Drops and Used in).
+-- /sk tooltip off hides the prices and the header; /sk sources off hides the Vendor and Vendors sell rows.
 
 local providers = {}
 
@@ -60,79 +60,13 @@ local function vendorSell(id)
     if ok and name and type(sell) == "number" and sell > 0 then return sell end
 end
 
----------------------------------------------------------------------------
--- Where it comes from and what it's for (other modules' data, read through KM.mods: same addon)
----------------------------------------------------------------------------
-
-local MAX_MOBS = 2
-local MAX_PROFS = 3 -- Used in: the professions with the most recipes, then "+2 more"
-
--- "Flamebringer Stalker (Searing Gorge) 15%, Dust Stormer 4%, +3 more" or nil
-local function drops(id)
-    local farm = KM.mods.Farm
-    if not (farm and farm.db and farm.DroppedBy and farm.MobInfo) then return nil end
-    local list = {}
-    for npc in pairs(farm.DroppedBy(id)) do
-        local chance = farm.Chance and farm.Chance(npc, id)
-        list[#list + 1] = { npc = npc, chance = chance or -1 }
-    end
-    if #list == 0 then return nil end
-    table.sort(list, function(a, b)
-        if a.chance ~= b.chance then return a.chance > b.chance end
-        return a.npc < b.npc
-    end)
-    local out = {}
-    for i = 1, math.min(MAX_MOBS, #list) do
-        local e, info = list[i], farm.MobInfo(list[i].npc)
-        local zone = farm.MapName and farm.MapName(info.map) or ""
-        local text = info.name .. (zone ~= "" and (" (" .. zone .. ")") or "")
-        if e.chance > 0 then text = text .. " " .. math.max(1, math.floor(e.chance * 100 + 0.5)) .. "%" end
-        out[#out + 1] = text
-    end
-    if #list > MAX_MOBS then out[#out + 1] = "+" .. (#list - MAX_MOBS) .. " more" end
-    return table.concat(out, ", ")
-end
-
--- Reagent -> { [profession name] = recipes }, built from Crafting Profits' recipes (again when you learn more).
-local usedIn, usedFor
-local function uses(id)
-    local market = KM.mods.Market
-    if not (market and market.db and market.Recipes and market.PROF_BY_ID) then return nil end
-    local learned = 0
-    for _ in pairs(market.db.learned or {}) do learned = learned + 1 end
-    if not usedIn or usedFor ~= learned then
-        usedIn, usedFor = {}, learned
-        for _, r in ipairs(market.Recipes()) do
-            local prof = market.PROF_BY_ID[r.prof]
-            local name = prof and prof.name
-            for i = 1, #(r.reagents or {}), 2 do
-                local reagent = r.reagents[i]
-                if name and reagent then
-                    usedIn[reagent] = usedIn[reagent] or {}
-                    usedIn[reagent][name] = (usedIn[reagent][name] or 0) + 1
-                end
-            end
-        end
-    end
-    local by = usedIn[id]
-    if not by then return nil end
-    local names = {}
-    for name in pairs(by) do names[#names + 1] = name end
-    table.sort(names, function(a, b) if by[a] ~= by[b] then return by[a] > by[b] end return a < b end)
-    local more = #names - MAX_PROFS
-    while #names > MAX_PROFS do table.remove(names) end
-    for i, name in ipairs(names) do names[i] = name .. " (" .. by[name] .. ")" end
-    if more > 0 then names[#names + 1] = "+" .. more .. " more" end
-    return table.concat(names, ", ")
-end
-
 local function vendorBuy(id)
     local market = KM.mods.Market
     return market and market.db and market.db.vendor and market.db.vendor[id]
 end
 
--- Drops and Used in, and the crafting rows (TooltipCraft.lua), worked out once per item for a little while: Drops
--- walks every mob you know and the crafting rows every recipe that uses the item.
+-- The crafting and disenchant rows (TooltipCraft.lua), worked out once per item for a little while: they walk every
+-- recipe that uses the item.
 local cache, cacheAt = {}, 0
 local function try(fn, id)
     if not fn then return nil end
@@ -144,18 +78,11 @@ local function extras(id)
     if now - cacheAt > 30 then wipe(cache); cacheAt = now end
     local x = cache[id]
     if not x then
-        x = { drops = try(drops, id), uses = try(uses, id), best = try(ns.TipBestCrafts, id), make = try(ns.TipMake, id),
-              pattern = try(ns.TipPattern, id), de = try(ns.TipDisenchant, id),
+        x = { make = try(ns.TipMake, id), pattern = try(ns.TipPattern, id), de = try(ns.TipDisenchant, id),
               deRows = try(ns.TipDisenchantRows, id) }
         cache[id] = x
     end
     return x
-end
-function ns.TooltipSources(id)
-    local x, rows = extras(id), {}
-    if x.drops then rows[#rows + 1] = { "Drops", x.drops } end
-    if x.uses then rows[#rows + 1] = { "Used in", x.uses } end
-    return rows
 end
 function ns.ClearTooltipCache() wipe(cache) end
 
@@ -167,12 +94,6 @@ local function short()
     return on("short") and not (IsShiftKeyDown and IsShiftKeyDown())
 end
 API.TooltipShort = short
-
--- "profit 20s 72c" in green or "loss 20s 72c" in red: selling what you make, after the cut, minus what it cost.
-local function gain(v)
-    if v >= 0 then return "|cff4cff4cprofit|r " .. API.FormatMoney(v) end
-    return "|cffff5050loss|r " .. API.FormatMoney(-v)
-end
 
 local function itemText(id)
     local name, q
@@ -228,10 +149,9 @@ function ns.AddTooltipLines(tt, id)
     local deRows = on("de") and x.deRows
     local make = on("make") and x.make
     local pattern = on("pattern") and x.pattern
-    local best = on("crafts") and x.best
     local owned = InventoryKing and InventoryKing.GetCount and select(2, pcall(InventoryKing.GetCount, id))
     local np = ns.db.ui.tooltip and ns.db.ui.neutral and ns.db.neutral.prices[id]
-    local section = pr or np or buy or de or deRows or make or pattern or (more and (x.drops or x.uses))
+    local section = pr or np or buy or de or deRows or make or pattern
         or (type(owned) == "number" and owned > 0)
     local brief = section and short()
     if section then
@@ -244,6 +164,7 @@ function ns.AddTooltipLines(tt, id)
             local age = API.PriceAge(pr.t) .. (pr.from and ", guild" or "") -- 2.20.1: never a guildmate's name
             line(tt, "Auction house", API.FormatMoney(pr.m or pr.p) .. "  " .. grey(age))
             if not brief then
+                line(tt, "You get", API.FormatMoney(math.floor((pr.m or pr.p) * CUT)) .. "  " .. grey("after the 5% cut"))
                 if pr.m then line(tt, "Lowest buyout", API.FormatMoney(pr.p)) end
                 if pr.q then line(tt, "Listed", pr.q .. (pr.n and (" in " .. pr.n .. " auction" .. (pr.n == 1 and "" or "s")) or "")) end
             end
@@ -288,15 +209,6 @@ function ns.AddTooltipLines(tt, id)
                 if pattern.known then line(tt, "Known by", pattern.known) end
                 if pattern.can then line(tt, "Can learn it", pattern.can) end
                 if pattern.low then line(tt, "Skill too low", pattern.low) end
-            end
-            if more and x.drops then line(tt, "Drops", x.drops) end
-            if more and x.uses then line(tt, "Used in", x.uses) end
-            if best then
-                if not (more and x.uses) then line(tt, "Used in", " ") end
-                for _, b in ipairs(best) do
-                    line(tt, "   " .. itemText(b.item) .. (b.made > 1 and grey(" x" .. b.made) or ""),
-                        API.FormatMoney(b.value) .. (b.profit and ("  " .. gain(b.profit)) or ""))
-                end
             end
         end
     end

@@ -16,6 +16,7 @@ local DEFAULTS = {
     show = { mine = true, herb = true, fish = true, treasure = true },
     record = { mine = true, herb = true },
     only = "",      -- comma-separated node names; empty shows every name
+    hide = {},      -- names ticked off in the world map's filter panel: { ["mine:copper"] = true } (ns.NameKey)
     minimap = true,
     auto = true,
     size = 16,
@@ -125,6 +126,45 @@ local function fillDefaults(settings)
 end
 
 -- Runs when King Maker's saved variables load, and again after old gather_king data is moved in: safe twice.
+-- Forever's hotfix of 17 December 2026 doubled the herbs per node and lets high-level herbs also give a Black Lotus.
+-- Version 4, once:
+--  * a marker that a bonus Black Lotus renamed (the name came from the loot) gets its herb back: it has that herb
+--    under "Also spawns here" and gave it at least as often as the lotus;
+--  * herb loot stats start over, since the old averages are half the new yield: yours move to node.statsOld
+--    (kept, not shown or shared), guildmates' are dropped (they come back as each of them harvests).
+local function migrateHerbs(db)
+    local lotus = 13468
+    for _, list in pairs(db.nodes) do
+        for _, node in ipairs(list) do
+            if node.t == "herb" then
+                if node.n == "Black Lotus" and node.alt then
+                    local byItem, bestKey, bestN = {}, nil, 0
+                    local function add(st)
+                        for id, it in pairs(st and st.items or {}) do byItem[id] = (byItem[id] or 0) + (it.n or 0) end
+                    end
+                    add(node.stats)
+                    for _, st in pairs(node.guild or {}) do add(st) end
+                    for name in pairs(node.alt) do
+                        local key, known = ns.LookupKnown(name)
+                        for _, host in ipairs(ns.LOTUS_HOSTS) do
+                            local n = known and key == host and byItem[known[3]] or 0
+                            if n > 0 and n >= (byItem[lotus] or 0) and n > bestN then bestKey, bestN = key, n end
+                        end
+                    end
+                    if bestKey then
+                        local known = ns.KNOWN[bestKey]
+                        node.alt[known[2]] = nil
+                        if not next(node.alt) then node.alt = nil end
+                        node.n, node.item = known[2], known[3]
+                    end
+                end
+                if node.stats then node.statsOld, node.stats = node.stats, nil end
+                node.guild = nil
+            end
+        end
+    end
+end
+
 function ns.InitDB()
     GatherKingDB = GatherKingDB or {}
     local db = GatherKingDB
@@ -134,13 +174,15 @@ function ns.InitDB()
             if settings.minimapAlpha == 0.5 then settings.minimapAlpha = 1 end
         end
     end
-    db.version = 3
+    if (db.version or 1) < 4 and db.nodes then migrateHerbs(db) end
+    db.version = 4
     db.deleted = db.deleted or {}
     db.itemNames = db.itemNames or {}
     -- db.ledger and ui.ledger* (the farming ledger box) moved into the Farm Tracker in King Maker 2.6 (TrackerKingDB)
     db.sync = db.sync or {}
     db.ui = db.ui or {}
     db.ui.button, db.ui.buttonAngle = nil, nil -- 1.x minimap button: the King Maker crown replaces it
+    if db.ui.mapButton == nil then db.ui.mapButton = true end -- the filter button on the world map (MapFilter.lua)
     if db.sync.guild == nil then db.sync.guild = true end
     db.nodes = db.nodes or {}
     db.profiles = db.profiles or {}
@@ -210,7 +252,7 @@ function ns.NewProfile(name)
         return ns.UseProfile(name)
     end
     local copy = CopyTable(ns.S())
-    copy.show, copy.record = CopyTable(ns.S().show), CopyTable(ns.S().record)
+    copy.show, copy.record, copy.hide = CopyTable(ns.S().show), CopyTable(ns.S().record), CopyTable(ns.S().hide or {})
     ns.db.profiles[name] = copy
     KM.Print(ns, "Created profile " .. name .. " (copied from " .. ns.db.active .. ").")
     return ns.UseProfile(name)
@@ -252,11 +294,24 @@ local function parseOnly(text)
     return onlyList
 end
 
+-- The key a node's name is hidden under in profile.hide: type and lower-case name ("mine:copper"; "fish:" for an
+-- unnamed fishing marker). Kept per name: every pin asks on each redraw.
+local nameKeys = {}
+function ns.NameKey(t, name)
+    local byName = nameKeys[t]
+    if not byName then byName = {}; nameKeys[t] = byName end
+    local n = name or ""
+    local key = byName[n]
+    if not key then key = t .. ":" .. n:lower(); byName[n] = key end
+    return key
+end
+
 -- Does the active profile want this node on the map?
 function ns.Visible(node)
     local s = ns.S()
     if not s.show[node.t] then return false end
     if node.from and not s.showShared then return false end
+    if s.hide and next(s.hide) and s.hide[ns.NameKey(node.t, node.n)] then return false end
     local wants = parseOnly(s.only)
     if not wants then return true end
     local name = node.n and node.n:lower()
@@ -648,6 +703,7 @@ local function help()
     print("  /gt ledger [on|off|reset|timer]   the Farm Tracker (also /farm): show, hide, save the session, pause")
     print("  /gt scan          scan auction house prices with Scanner King (auction house must be open)")
     print("  /gt only thorium, mithril   only show these names (/gt only all to reset)")
+    print("  /gt mapbutton on|off|reset|status   the filter button on the world map (pick which nodes show)")
     print("  /gt profile [name|new <name>|delete <name>]   list, switch, create or delete profiles")
     print("  /gt minimap on|off   show markers on the minimap")
     print("  /gt size <8-32>   marker size on the world map")
@@ -787,6 +843,17 @@ SlashCmdList.GATHERKING = function(msg)
             KM.Print(ns, "Only showing: " .. rest)
         end
         ns.Refresh()
+        if ns.RefreshSettings then ns.RefreshSettings() end
+    elseif (cmd == "mapbutton" or cmd == "filters") and rest:lower() == "status" then
+        if ns.MapButtonStatus then ns.MapButtonStatus() end
+    elseif (cmd == "mapbutton" or cmd == "filters") and rest:lower() == "reset" then
+        ns.db.ui.mapButtonPos = nil
+        KM.Print(ns, "The filter button is back in the map's top-right corner.")
+        if ns.UpdateMapButton then ns.UpdateMapButton() end
+    elseif cmd == "mapbutton" or cmd == "filters" then
+        ns.db.ui.mapButton = onOff(rest:lower(), ns.db.ui.mapButton)
+        KM.Print(ns, "The filter button on the world map is " .. (ns.db.ui.mapButton and "on" or "off") .. ".")
+        if ns.UpdateMapButton then ns.UpdateMapButton() end
         if ns.RefreshSettings then ns.RefreshSettings() end
     elseif cmd == "list" then
         list(ns.ALIAS[rest:lower()])

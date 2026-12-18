@@ -10,7 +10,8 @@ local C = UI.C
 --
 --   top        a small summary: markers by type, zones, harvests recorded, this zone
 --   left       profile (switch, new, delete), node types (show / auto-tag), the account-wide ticks
---   right      display: marker size, minimap markers and opacity, hide near, fade; only these names
+--   right      display: marker size, minimap markers and opacity, hide near, fade; only these names; the map's
+--              filter button (MapFilter.lua)
 --   bottom     delete markers (this zone / every zone), share with friends (export / import codes)
 -- The page scrolls with the mouse wheel. Also here: the Gather section of the Settings page.
 
@@ -243,6 +244,11 @@ local function buildDisplay(y)
     local hint = UI.Text(child, 10, C.dim)
     hint:SetPoint("TOPLEFT", x, y - 222)
     hint:SetText("Leave empty to show everything. Press Enter to apply.")
+    check("Filter button on the world map (all profiles)", x, y - 250, function() return ns.db.ui.mapButton end, function(v)
+        ns.db.ui.mapButton = v
+        if ns.UpdateMapButton then ns.UpdateMapButton() end
+    end, "A small button in the world map's top-right corner opens a panel where you tick which node types and names show. "
+        .. "What you untick is saved in the profile. Shift-drag the button to move it.")
 end
 
 local function deleteRow(y, scope)
@@ -392,6 +398,9 @@ KM.RegisterSettings({ id = "gather", label = "Gather", order = 45, rows = functi
           set = function(v) ns.S().auto = v end },
         { type = "check", label = "Show markers on the minimap", get = function() return ns.S().minimap end,
           set = function(v) ns.S().minimap = v; ns.Refresh() end },
+        { type = "check", label = "Filter button on the world map", tip = "Opens a panel on the map where you tick which node types and names show.",
+          get = function() return ns.db.ui.mapButton end,
+          set = function(v) ns.db.ui.mapButton = v; if ns.UpdateMapButton then ns.UpdateMapButton() end end },
         { type = "header", label = "All profiles" },
         { type = "check", label = "Sync markers with my guild", tip = "Markers you add go to guildmates running King Maker or Gather King; theirs come to you.", get = function() return ns.db.sync.guild end,
           set = function(v) ns.db.sync.guild = v; if v and IsInGuild() then ns.SyncNow() end end },

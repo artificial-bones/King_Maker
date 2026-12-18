@@ -113,11 +113,12 @@ The price engine every other page reads from.
   - **Market Scan** prices your chosen professions: everything they make and use.
   - **Deep Scan** prices every item on the auction house. Its **market price** comes from the cheapest 15 to 30% of
     listings, so one silly listing doesn't decide it, and it keeps the lowest buyout and how many are listed.
-- **A King Maker section in every item tooltip**: auction house, vendor or disenchant (which pays most, and by how
-  much), market price and when it was scanned, the 30-day average and trend, who drops it, what the materials to
-  craft it cost and whether crafting one to sell pays, which of your characters can craft it, what a recipe teaches
-  and who can learn it, and how many you own. Each part can be switched off, or held back
-  until you press Shift (the 3 most valuable crafts from a material are there too, off by default).
+- **A King Maker section in every item tooltip**, all about gold: auction house, vendor or disenchant (which pays
+  most, and by how much), market price and when it was scanned, what a sale pays you after the 5% cut, the 30-day
+  average and trend, what a vendor pays, what it disenchants into (each dust, essence and shard with its chance and
+  value), what the materials to craft it cost and whether crafting one to sell pays, which of your characters can
+  craft it, what a recipe teaches and who can learn it, and how many you own. Each part can be switched off, or held
+  back until you press Shift.
 - **The price list**, grouped like the auction house, with search and sortable columns.
 - **The neutral auction house** (Gadgetzan, Booty Bay, Everlook), for those who use it: scans there keep their own
   prices, and the Prices page compares them with your faction's (what's cheaper there to bring home, what pays more
@@ -238,6 +239,8 @@ Marks mining, herb, fishing and treasure spots on your world map and minimap, an
 
 - **Auto-tags nodes when you harvest them**, or mark one by hand: `/gt mine thorium`.
 - **Markers** with size, opacity and per-type show/hide; filters like `/gt only thorium, mithril`.
+- **A filter button on the world map**: one click opens a small panel with a tick for every node type and name
+  (Copper, Thorium, Peacebloom...) and how many are on that map. Untick what you don't want; each profile keeps its own.
 - **Loot stats per node**, **profiles**, **guild sync** and share codes. What you gather goes to the **Farm
   Tracker** (below).
 - Works with **Leatrix Maps**.
@@ -263,8 +266,8 @@ One tracker for everything you farm, and a ledger of every session.
 ### Cooldowns (new in 2.6)
 
 Every profession cooldown on every character: the transmutes (one shared timer, Forever's Legionite included),
-Mooncloth, the Salt Shaker and the Dedicated Study legacy talent (valued at the average essences it gives, learned
-from your own casts), plus any other long cooldown your profession window shows.
+Mooncloth, the Salt Shaker and the Dedicated Study legacy talent (valued at 3 of an average
+Elemental Essence: it gives 2 to 4 of one, at random), plus any other long cooldown your profession window shows.
 
 - **What's ready**, with a red count by the page when one is ready on the character you're on (gold when only alts
   have one), a chat line and a sound when one comes ready, and a login line for your alts.

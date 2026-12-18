@@ -343,6 +343,7 @@ function ns.Refresh()
         for _, node in ipairs(list) do addPins(mapID, node, s) end
     end
     ns.UpdatePinStates()
+    if ns.MapFilterDirty then ns.MapFilterDirty() end
 end
 
 local function inList(mapID, node)
@@ -360,6 +361,7 @@ function ns.RefreshNode(mapID, node)
         local pins = addPins(mapID, node, ns.S())
         if pins then ns.UpdatePinStates(node) end
     end
+    if ns.MapFilterDirty then ns.MapFilterDirty() end
 end
 
 -- Guild sync merged (or renamed) a marker: redrawn with the batch's summary (FlushPins), not one by one.

@@ -62,8 +62,8 @@ ns.CATALOGUE = {
     [1225469] = { group = "study", dur = 23 * HOUR, study = true },
 }
 
--- Dedicated Study's yield. The prior: 2 to 4 essences, even odds over the four Elemental Essences. What casts really
--- give (db.study, counted from the bags after each cast) is blended in, so the averages become the player's own.
+-- Dedicated Study's yield: 2 to 4 of one Elemental Essence, even odds over the four (valued at that average; the casts
+-- counted from the bags in db.study are shown, not blended in).
 -- watch: what a cast is checked for (Undeath and Living too, in case the talent gives those).
 ns.STUDY = { spell = 1225469, min = 2, max = 4,
     essences = { 7080, 7076, 7082, 7078 },             -- Water, Earth, Air, Fire

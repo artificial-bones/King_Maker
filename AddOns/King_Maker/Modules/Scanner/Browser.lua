@@ -498,10 +498,8 @@ KM.RegisterSettings({ id = "scanner", label = "Scanner", order = 10, rows = {
     { type = "header", label = "Tooltips" },
     { type = "check", label = "Prices in item tooltips", tip = "Market price, lowest buyout, how many are listed and when it was scanned.",
       get = function() return ns.db.ui.tooltip end, set = function(v) ns.db.ui.tooltip = v end },
-    { type = "check", label = "Vendor, drops and recipes in item tooltips", tip = "Under the prices: what a vendor pays, what vendors charge, the mobs that drop it (best chance first) and the professions that use it.",
+    { type = "check", label = "Vendor prices in item tooltips", tip = "Under the prices: what a vendor pays you for one, and what vendors charge for it.",
       get = function() return ns.db.ui.sources end, set = function(v) ns.db.ui.sources = v end },
-    { type = "check", label = "Most valuable crafts it's used in", tip = "Under Used in: the 3 best things to make from it, what each sells for and the profit after the cut. Off by default.",
-      get = function() return ns.db.ui.tip.crafts end, set = function(v) ns.db.ui.tip.crafts = v end },
     { type = "check", label = "Cost to craft and who can craft it", tip = "On crafted items: what the materials for one cost at today's prices, whether crafting one to sell makes or loses money, and which of your characters can make it.",
       get = function() return ns.db.ui.tip.make end, set = function(v) ns.db.ui.tip.make = v end },
     { type = "check", label = "Recipe items: what they teach and who can learn them", tip = "On patterns, plans, formulas and recipes: the recipe, which of your characters know it, can learn it, or need more skill.",
@@ -531,7 +529,7 @@ KM.RegisterSettings({ id = "scanner", label = "Scanner", order = 10, rows = {
     { type = "header", label = "Commands" },
     { type = "text", label = "/sk   open the Prices page\n/sk scan   Scan (at the auction house): full when the game allows it, else quick\n"
         .. "/sk deep   force a full scan (progress window)\n/sk material   force a quick scan of Trade Goods and watched items\n"
-        .. "/sk market   the same plus Crafting Profits' ticked professions\n/sk tooltip on|off   prices in tooltips\n/sk sources on|off   vendor, drops and recipes in tooltips\n/sk tip crafts|make|pattern|de|short   more tooltip rows\n"
+        .. "/sk market   the same plus Crafting Profits' ticked professions\n/sk tooltip on|off   prices in tooltips\n/sk sources on|off   vendor prices in tooltips\n/sk tip make|pattern|de|short   more tooltip rows\n"
         .. "/sk neutral on|off|clear   neutral prices in tooltips; forget them\n/sk house auto|neutral|faction   which auction house you're at\n"
         .. "/sk sync [on|off]   share now, or turn sharing on/off\n/sk sync pull   ask for a newer scan\n/sk sync loot on|off   ask for prices of what you loot\n/sk sync full on|off   share every item of full scans\n/sk status   how many prices and how old" },
 } })

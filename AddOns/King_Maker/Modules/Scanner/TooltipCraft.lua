@@ -6,14 +6,12 @@ local ns = KM.Module("Scanner")
 -- your characters' skills and known recipes), Inventory (counts, names).
 -- Every function returns nil when a module or the data isn't there, and the caller pcalls it.
 --
---   ns.TipBestCrafts(id)  the 3 most valuable things made from it: { { item, value, profit }, ... }
 --   ns.TipMake(id)        a crafted end product: materials for one, its price, the profit after the cut, who can make it
 --   ns.TipPattern(id)     a recipe item: what it teaches, who knows it, who can learn it
 --   ns.TipDisenchant(id)  what disenchanting one is worth on average
 --   ns.TipDisenchantRows(id) what it disenchants into on average: { total, partial, rows = { { id, chance, amount, each } } }
 
 local CUT = 0.95
-local TOP = 3
 
 local function market() local m = KM.mods.Market; return m and m.db and m.Recipes and m or nil end
 
@@ -123,34 +121,6 @@ end
 ---------------------------------------------------------------------------
 -- The rows
 ---------------------------------------------------------------------------
-
--- The most valuable things made from this item: { { item, value, profit, made }, ... } (value = what one craft's
--- output sells for), best profit first; recipes whose output has no price aren't ranked.
-function ns.TipBestCrafts(id)
-    local m = market()
-    if not m then return nil end
-    index(m)
-    local list = usedBy[id]
-    if not list then return nil end
-    local best, seen = {}, {}
-    for _, r in ipairs(list) do
-        local each = price(r.item)
-        if each and not seen[r.item] then
-            seen[r.item] = true
-            local value = each * (r.made or 1)
-            local c = cost(m, r)
-            best[#best + 1] = { item = r.item, value = value, profit = c and (value * CUT - c), made = r.made or 1 }
-        end
-    end
-    table.sort(best, function(a, b)
-        if (a.profit ~= nil) ~= (b.profit ~= nil) then return a.profit ~= nil end
-        if a.profit and a.profit ~= b.profit then return a.profit > b.profit end
-        if a.value ~= b.value then return a.value > b.value end
-        return a.item < b.item
-    end)
-    while #best > TOP do table.remove(best) end
-    return #best > 0 and best or nil
-end
 
 -- A crafted end product (gear, potions, bags: not a material other recipes use, like leather or bars):
 -- { cost = to make one, profit = per one after the cut (nil without a price), who = { names } }.

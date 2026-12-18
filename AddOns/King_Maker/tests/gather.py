@@ -38,7 +38,7 @@ gt = L.eval("SlashCmdList.GATHERKING")
 def nodes(): return L.eval("#(GatherKingDB.nodes[1423] or {})")
 assert L.eval("GatherKingMinimapButton") is None, "no minimap button of its own"
 assert L.eval("SETTINGS.panels['Gather King']") is None, "no Blizzard settings panel of its own"
-assert L.eval("GatherKingDB.ui.button") is None and L.eval("GatherKingDB.version") == 3
+assert L.eval("GatherKingDB.ui.button") is None and L.eval("GatherKingDB.version") == 4
 gt("mine (thorium)")
 assert nodes() == 1
 n = L.eval("GatherKingDB.nodes[1423][1]"); assert n.n == "Thorium" and n.item == 10620 and n.t == "mine"
@@ -293,6 +293,25 @@ assert not any("Also spawns here" in s for s in tip(0.64)), "plain Thorium isn't
 L.execute("GatherKingDB.nodes[1452] = nil; PLAYER.map = 1423")
 print("THORIUM OK")
 
+# Forever's 17 Dec 2026 hotfix: a high-level herb can also give a Black Lotus; that never names the node
+def herb_at(x, target, loot):
+    L.execute("PLAYER.x = %s; PLAYER.y = 0.8" % x)
+    if target is not None:
+        L.execute('FIRE("UNIT_SPELLCAST_SENT", "player", "%s", "g", 2366)' % target)
+    L.execute('FIRE("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 2366); LOOT = %s; LOOTINFO = {}; FIRE("LOOT_OPENED")' % loot)
+def herb_node(x):
+    for n in L.eval("GatherKingDB.nodes[1452]").values():
+        if abs(n.x - x) < 1e-9 and abs(n.y - 0.8) < 1e-9: return n
+L.execute("PLAYER.map = 1452")
+herb_at(0.31, None, '{"|Hitem:13463|h", "|Hitem:13468|h"}'); assert herb_node(0.31).n == "Dreamfoil", herb_node(0.31).n
+herb_at(0.31, None, '{"|Hitem:13468|h", "|Hitem:13463|h"}'); assert herb_node(0.31).n == "Dreamfoil" and not herb_node(0.31).alt
+assert L.eval("GatherKingDB.nodes[1452][1].stats.items[13468].n") == 2, "the bonus lotus still counts in the loot stats"
+herb_at(0.32, None, '{"|Hitem:13468|h"}'); assert herb_node(0.32).n == "Black Lotus", "a lotus alone is a Black Lotus"
+herb_at(0.33, "Black Lotus", '{"|Hitem:13468|h", "|Hitem:13463|h"}'); assert herb_node(0.33).n == "Black Lotus", "the cast target wins"
+herb_at(0.34, None, '{"|Hitem:248823|h", "|Hitem:13468|h"}'); assert herb_node(0.34).n == "Marefoil"
+L.execute("GatherKingDB.nodes[1452] = nil; PLAYER.map = 1423")
+print("BONUS LOTUS OK")
+
 # ---- loot stats ----
 L.execute("PLAYER.map = 1451; PLAYER.x = 0.4; PLAYER.y = 0.3; SENT = {}")
 for loot, info in [('{"|Hitem:248823|h", "|Hitem:249399|h"}', '{{"Marefoil", 1, 2}, {"Frilled Lichen", 2, 1}}'),
@@ -454,6 +473,25 @@ assert L3.eval("ScannerKingDB.prices[2770].p") == 450 and L3.eval("GatherKingDB.
 assert ns3.Price(2770)[0] == 450
 print("PRICE MOVE OK")
 
+# version 4: markers a bonus lotus renamed get their herb back; herb stats start over (old ones kept in statsOld)
+L8, KM8, ns8 = load(seed="""GatherKingDB = { version = 3, nodes = { [1452] = {
+  { t = 'herb', n = 'Black Lotus', item = 13468, x = 0.1, y = 0.1, alt = { Dreamfoil = true },
+    stats = { h = 6, items = { [13463] = { n = 6, q = 14 }, [13468] = { n = 1, q = 1 } } } },
+  { t = 'herb', n = 'Black Lotus', item = 13468, x = 0.2, y = 0.2, alt = { Sungrass = true },
+    stats = { h = 2, items = { [13468] = { n = 2, q = 2 }, [8838] = { n = 1, q = 3 } } } },
+  { t = 'herb', n = 'Black Lotus', item = 13468, x = 0.3, y = 0.3, alt = { ['Golden Sansam'] = true },
+    stats = { h = 3, items = { [13468] = { n = 3, q = 3 } } }, guild = { Bob = { h = 1, items = { [13464] = { n = 1, q = 2 } } } } },
+  { t = 'mine', n = 'Copper', item = 2770, x = 0.4, y = 0.4, stats = { h = 1, items = { [2770] = { n = 1, q = 2 } } } },
+} } }""")
+g = lambda i: L8.eval("GatherKingDB.nodes[1452][%d]" % i)
+assert L8.eval("GatherKingDB.version") == 4
+assert g(1).n == "Dreamfoil" and g(1).item == 13463 and g(1).alt is None, (g(1).n, g(1).alt)
+assert g(2).n == "Black Lotus" and g(2).alt.Sungrass, "Sungrass gets no bonus lotus: a real Black Lotus spot"
+assert g(3).n == "Black Lotus", "gave the lotus more often than Golden Sansam: stays"
+assert g(1).stats is None and g(1).statsOld.h == 6 and g(3).guild is None
+assert g(4).stats.h == 1 and g(4).statsOld is None, "mining stats untouched"
+print("HERB HOTFIX MIGRATION OK")
+
 # export / import into another account
 added = ns2.ImportCode(code); assert added == n, (added, n)
 assert ns2.ImportCode(code) == 0
@@ -528,5 +566,99 @@ assert ns6.MergeShared(1451, "herb", 0.33, 0.12, "Peacebloom", "Bob") is False
 assert ns6.SyncFingerprint()[0][1451].n == 3003
 assert not KM6.errorShown, last(L6)
 print("PERF OK")
+
+# ---- the filter panel on the world map ----
+L7, KM7, ns7 = load(extra="""
+function MROW(text) for _, f in ipairs(FRAMES) do local t = rawget(f, "text") if type(t) == "table" and t.text == text and rawget(f, "check") and f.shown ~= false and UNDER(f, GMAP.mapPanel) then return f end end end
+""")
+gt7 = L7.eval("SlashCmdList.GATHERKING")
+L7.globals().GMAP = ns7
+L7.execute("PLAYER.map, PLAYER.x, PLAYER.y = 1423, 0.2, 0.2"); gt7("mine copper")
+L7.execute("PLAYER.x = 0.3"); gt7("mine copper")
+L7.execute("PLAYER.x = 0.4"); gt7("mine tin")
+L7.execute("PLAYER.x = 0.5"); gt7("herb peacebloom")
+L7.execute("PLAYER.x = 0.6"); gt7("fish")
+L7.execute("PLAYER.map, PLAYER.x = 1440, 0.5"); gt7("herb black lotus")
+L7.execute("PLAYER.map = 1423")
+assert L7.eval("PINS.world") == 6
+btn, panel = ns7.mapButton, ns7.mapPanel
+assert btn is not None and panel is not None and L7.eval("GatherKingDB.ui.mapButton") is True
+# Forever's gamepad map code: nothing written into the map, no show/hide scripts on frames under it
+assert L7.eval("GMAP.mapButton.parent == WorldMapFrame and GMAP.mapPanel.parent == WorldMapFrame")
+assert btn.strata == "HIGH" and panel.strata == "HIGH" and btn.level > L7.eval("CANVAS:GetFrameLevel()")
+# in the map's top-right column, below another addon's button there (Questie / ShortestPath put theirs there)
+assert btn.point[1] == "TOPRIGHT" and L7.eval("GMAP.mapButton.point[2] == CANVAS") and btn.point[5] == -6, list(btn.point.values())
+L7.execute("OTHER = CreateFrame('Button', nil, CANVAS); OTHER:SetSize(32, 32); OTHER:SetPoint('TOPRIGHT', CANVAS, 'TOPRIGHT', -4, -2); ADVANCE(1)")
+assert btn.point[5] == -38, btn.point[5]
+L7.execute("OTHER:Hide(); ADVANCE(1)"); assert btn.point[5] == -6
+gt7("mapbutton status"); assert "Map button: on, visible, strata HIGH" in last(L7), last(L7)
+assert L7.eval("WorldMapFrame.overlayFrames") is None and L7.eval("WorldMapFrame.dataProviders") is None
+assert not panel.IsShown(panel)
+btn.Click(btn); assert panel.IsShown(panel)
+L7.execute("""for _, f in ipairs(FRAMES) do if UNDER(f, GMAP.mapPanel) or f == GMAP.mapButton then
+  assert(not f.scripts.OnShow and not f.scripts.OnHide, "no OnShow/OnHide under the map") end end""")
+# lists what's on the map you're looking at, with counts; unnamed markers too; other zones' names not
+cu = L7.eval("MROW('Copper')"); assert cu is not None and cu.count.text == "2" and cu.check.checked
+assert L7.eval("MROW('Tin')") is not None and L7.eval("MROW('Peacebloom')") is not None
+assert L7.eval("MROW('Unnamed fishing')") is not None
+assert L7.eval("MROW('Black Lotus')") is None
+assert L7.eval("MROW('Mining')").count.text == "3"
+# untick a name: its pins go, saved in the profile
+cu.Click(cu)
+assert L7.eval("GatherKingDB.profiles.Default.hide['mine:copper']") is True and L7.eval("PINS.world") == 4
+assert not L7.eval("MROW('Copper')").check.checked
+cu.Click(cu); assert L7.eval("GatherKingDB.profiles.Default.hide['mine:copper']") is None and L7.eval("PINS.world") == 6
+# a whole type off and on
+herb = L7.eval("MROW('Herb')"); herb.Click(herb)
+assert L7.eval("GatherKingDB.profiles.Default.show.herb") is False and L7.eval("PINS.world") == 4
+herb.Click(herb); assert L7.eval("PINS.world") == 6
+# None / All on a type: the names listed
+mining = L7.eval("MROW('Mining')")
+mining.none.Click(mining.none); assert L7.eval("PINS.world") == 3
+assert L7.eval("GatherKingDB.profiles.Default.hide['mine:tin']") is True
+mining.all.Click(mining.all); assert L7.eval("PINS.world") == 6
+# All zones lists the other zones' names; looking at another map lists that map's
+ev = panel.every; ev.Click(ev); L7.execute("ADVANCE(1)")
+assert L7.eval("MROW('Black Lotus')") is not None
+ev.Click(ev); assert L7.eval("MROW('Black Lotus')") is None
+L7.execute("PLAYER.map = 1440; ADVANCE(1)")
+assert L7.eval("MROW('Black Lotus')") is not None and L7.eval("MROW('Copper')") is None
+L7.execute("PLAYER.map = 1423; ADVANCE(1)")
+# a marker added while it's open shows up
+L7.execute("PLAYER.x = 0.7"); gt7("mine silver"); L7.execute("ADVANCE(1)")
+assert L7.eval("MROW('Silver')") is not None
+# filters belong to the profile: a new one copies them, switching back restores
+L7.eval("MROW('Tin')").Click(L7.eval("MROW('Tin')")); assert L7.eval("PINS.world") == 6
+gt7("profile new Copper only"); assert L7.eval("GatherKingDB.profiles['Copper only'].hide['mine:tin']") is True
+L7.execute("ADVANCE(1)"); assert panel.profile.label.text == "Copper only"
+L7.eval("MROW('Silver')").Click(L7.eval("MROW('Silver')"))
+gt7("profile Default"); assert L7.eval("GatherKingDB.profiles.Default.hide['mine:silver']") is None and L7.eval("PINS.world") == 6
+# "Only show these names" shows as a notice with Clear
+gt7("only copper"); L7.execute("ADVANCE(1)")
+assert panel.notice.IsShown(panel.notice) and "copper" in panel.notice.text.text
+L7.execute("BTN('Clear', GMAP.mapPanel):Click()"); assert L7.eval("GatherKingDB.profiles.Default.only") == ""
+L7.execute("ADVANCE(1)"); assert not panel.notice.IsShown(panel.notice)
+# Show all resets everything
+L7.execute("GatherKingDB.profiles.Default.show.fish = false; GatherKingDB.profiles.Default.hide['herb:peacebloom'] = true")
+L7.execute("BTN('Show all', GMAP.mapPanel):Click()")
+assert L7.eval("next(GatherKingDB.profiles.Default.hide)") is None and L7.eval("GatherKingDB.profiles.Default.show.fish") is True
+assert L7.eval("PINS.world") == 7
+# Shift-drag moves the button and it remembers where
+btn.left, btn.top = 120, 600
+L7.execute("CANVAS.left, CANVAS.top = 0, 700; SHIFT = true")
+btn.scripts.OnDragStart(btn); btn.scripts.OnDragStop(btn)
+assert L7.eval("GatherKingDB.ui.mapButtonPos.x") == 120 and L7.eval("GatherKingDB.ui.mapButtonPos.y") == -100
+assert btn.point[1] == "TOPLEFT" and panel.point[1] == "TOPLEFT", "moved to the left half: the panel opens to its right"
+gt7("mapbutton reset"); assert L7.eval("GatherKingDB.ui.mapButtonPos") is None and btn.point[1] == "TOPRIGHT"
+assert panel.point[1] == "TOPRIGHT"
+L7.execute("SHIFT = false")
+# the panel closes with its own x; /gt mapbutton off hides the lot
+panel.close.Click(panel.close); assert not panel.IsShown(panel)
+btn.Click(btn); assert panel.IsShown(panel)
+gt7("mapbutton off"); assert not btn.IsShown(btn) and not panel.IsShown(panel) and L7.eval("GatherKingDB.ui.mapButton") is False
+gt7("mapbutton on"); assert btn.IsShown(btn)
+KM7.Show("gathering"); assert L7.eval("CHECK('Filter button on the world map (all profiles)')").checked
+assert not KM7.errorShown, last(L7)
+print("MAP FILTER OK")
 
 print("gather: ok")
