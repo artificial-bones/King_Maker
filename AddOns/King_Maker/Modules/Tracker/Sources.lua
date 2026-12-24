@@ -128,12 +128,25 @@ local function onOpen(w)
     if w.kind == "fish" then ns.Harvest("fish", 0) end
 end
 
+-- How many you got is the slot's own stack size (slot.qty), never the sources' numbers: since the +100% herb bonus,
+-- GetLootSourceInfo still reports a node's amount from before the bonus (2 when you receive 3, 4 or 5). The sources
+-- only say where it came from, so they set each one's share of the stack. Don't multiply instead: it varies by node.
 local function onClear(w, slot)
     if slot.locked or slot.coin or not slot.item then return end
-    local all = #slot.src > 0
-    for _, src in ipairs(slot.src) do if not (src.qty and src.qty > 0) then all = false end end
+    local all, total = #slot.src > 0, 0
+    for _, src in ipairs(slot.src) do
+        if src.qty and src.qty > 0 then total = total + src.qty else all = false end
+    end
     if all then
-        for _, src in ipairs(slot.src) do ns.Credit(src.kind or slot.kind, src.id or 0, slot.item, src.qty) end
+        -- slot.qty reads 1 when the client hides the real one, so it never lowers what the sources add up to
+        local qty = math.max(slot.qty or 1, total)
+        local seen, given = 0, 0
+        for _, src in ipairs(slot.src) do
+            seen = seen + src.qty
+            local n = math.floor(qty * seen / total + 0.5) - given   -- running total: the shares always add up to qty
+            given = given + n
+            if n > 0 then ns.Credit(src.kind or slot.kind, src.id or 0, slot.item, n) end
+        end
     else
         local src = slot.src[1]
         ns.Credit((src and src.kind) or slot.kind or w.kind, (src and src.id) or 0, slot.item, slot.qty or 1)

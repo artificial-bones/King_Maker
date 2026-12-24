@@ -170,6 +170,16 @@ run(L, 'CAST(2575, "Copper Vein"); WIN({ { L_(2770), 3, { OBJ(1731, 1), 3 } } })
 assert live(L).src.mine.i[2770] == 3 and live(L).nodes["Copper Vein"] == 1 and live(L).src.mine.n == 1
 run(L, 'CAST(2366); WIN({ { L_(2447), 2, { OBJ(1617, 1), 2 } } }); LOOT_ALL(); ADVANCE(4)')
 assert live(L).src.herb.i[2447] == 2
+# the herb bonus (2.21.1): GetLootSourceInfo says 2, the stack you get is 5; the stack counts
+run(L, 'CAST(2366); WIN({ { L_(2447), 5, { OBJ(1617, 2), 2 } } }); LOOT_ALL(); ADVANCE(4)')
+assert live(L).src.herb.i[2447] == 7, live(L).src.herb.i[2447]
+# a hidden slot count (1) never lowers what the sources add up to
+run(L, 'CAST(2366); WIN({ { L_(2447), 1, { OBJ(1617, 3), 3 } } }); LOOT_ALL(); ADVANCE(4)')
+assert live(L).src.herb.i[2447] == 10, live(L).src.herb.i[2447]
+# one stack from two corpses: shared by the sources' amounts, adding up to the stack
+m0 = live(L).src.mob.i[2770] or 0
+run(L, 'WIN({ { L_(2770), 7, { G(300, 1), 2 }, { G(301, 1), 1 } } }); LOOT_ALL(); ADVANCE(4)')
+assert live(L).src.mob.i[2770] == m0 + 7, live(L).src.mob.i[2770]
 run(L, 'FISHING = true; WIN({ { L_(6358), 1, { OBJ(0, 0), 1 } } }); LOOT_ALL(); FISHING = false')
 assert live(L).src.fish.i[6358] == 1 and live(L).src.fish.n == 1
 run(L, 'WIN({ { L_(10940), 1, { OBJ(2843, 1), 1 } } }); LOOT_ALL()')
