@@ -180,6 +180,12 @@ assert live(L).src.herb.i[2447] == 10, live(L).src.herb.i[2447]
 m0 = live(L).src.mob.i[2770] or 0
 run(L, 'WIN({ { L_(2770), 7, { G(300, 1), 2 }, { G(301, 1), 1 } } }); LOOT_ALL(); ADVANCE(4)')
 assert live(L).src.mob.i[2770] == m0 + 7, live(L).src.mob.i[2770]
+# 2.21.2: herb gathering on a creature (Tainted Shrubbery) is Herbalism with the creature as the node, not a mob drop
+h0, k0, n0 = live(L).src.herb.i[2447], live(L).kills, live(L).src.herb.n
+run(L, 'CAST(2366, "Tainted Shrubbery"); WIN({ { L_(2447), 3, { G(248395, 7), 1 } } }); LOOT_ALL(); ADVANCE(4)')
+s = live(L)
+assert s.src.herb.i[2447] == h0 + 3 and s.src.herb.n == n0 + 1 and s.nodes["Tainted Shrubbery"] == 1, (s.src.herb.i[2447], s.nodes)
+assert s.kills == k0 and (s.mobs[248395] is None or s.mobs[248395].k in (None, 0)), "herbing a corpse isn't a kill"
 run(L, 'FISHING = true; WIN({ { L_(6358), 1, { OBJ(0, 0), 1 } } }); LOOT_ALL(); FISHING = false')
 assert live(L).src.fish.i[6358] == 1 and live(L).src.fish.n == 1
 run(L, 'WIN({ { L_(10940), 1, { OBJ(2843, 1), 1 } } }); LOOT_ALL()')

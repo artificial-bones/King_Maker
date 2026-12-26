@@ -154,6 +154,19 @@ FIRE("LOOT_CLOSED")
 """)
 m = mobs(L)[7777]; assert m.k == 1 and m.c == 120 and m.i[2318][2] == 2, (m.k, m.c)
 L.execute("FarmKingDB.mobs[7777] = nil; table.remove(FarmKingDB.recent, 1)")
+# 2.21.2: how many is the slot's stack, not the source's number (Tainted Shrubbery: 3 Living Essence, the source said 1)
+L.execute('FLOOT({ { "|Hitem:2589:0|h", 3, { G(248395, 1), 1 } } }); CLOSE_LOOT()')
+m = mobs(L)[248395]; assert m.k == 1 and m.i[2589][1] == 1 and m.i[2589][2] == 3, (m.k, m.i[2589][1], m.i[2589][2])
+# one stack from two corpses: shared by the sources' amounts, adding up to the stack (7 by 2:1 -> 5 and 2)
+L.execute('FLOOT({ { "|Hitem:2589:0|h", 7, { G(248395, 2), 2, G(248395, 3), 1 } } }); CLOSE_LOOT()')
+m = mobs(L)[248395]; assert m.k == 3 and m.i[2589][1] == 3 and m.i[2589][2] == 10, (m.k, m.i[2589][1], m.i[2589][2])
+# herbing a corpse is ignored, but the gathering window ends with its loot window: the next corpse counts
+L.execute('FIRE("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-2", 2366); FLOOT({ { "|Hitem:2589:0|h", 4, { G(248395, 3), 2 } } }); CLOSE_LOOT()')
+assert mobs(L)[248395].i[2589][2] == 10, "herb gathering on a corpse isn't a kill's loot"
+L.execute('FIRE("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-3", 2366); FLOOT({ { "|Hitem:2589:0|h", 1, { G(248395, 9), 1 } } }); CLOSE_LOOT()')
+L.execute('FLOOT({ { "|Hitem:2589:0|h", 2, { G(248395, 4), 2 } } }); CLOSE_LOOT()')
+m = mobs(L)[248395]; assert m.k == 4 and m.i[2589][2] == 12, (m.k, m.i[2589][2])
+L.execute("FarmKingDB.mobs[248395] = nil; table.remove(FarmKingDB.recent, 1)")
 
 # Value of a kill: AH price after the cut, vendor for grey and soulbound, nothing for quest items
 L.execute("""

@@ -106,7 +106,8 @@ local function sourceKind(window, gk)
     if window.kind == "fish" then return "fish" end
     local c = window.cast and window.cast.kind
     if gk == "Creature" or gk == "Vehicle" then
-        if c == "skin" or c == "pick" then return c end
+        -- herbs and ore gathered from a creature (Forever's plant and rock mobs) are gathering, like skinning
+        if c == "skin" or c == "pick" or c == "herb" or c == "mine" then return c end
         return "mob"
     elseif gk == "GameObject" then
         if c == "mine" or c == "herb" then return c end
@@ -126,7 +127,7 @@ local function classify(window)
     local creature = has.Creature or has.Vehicle
     if IsFishingLoot and plain(IsFishingLoot()) then return "fish" end
     if c == "de" and (has.Item or window.fromItem) then return "de" end
-    if (c == "pick" or c == "skin") and creature then return c end
+    if (c == "pick" or c == "skin" or c == "herb" or c == "mine") and creature then return c end
     if (c == "mine" or c == "herb") and (has.GameObject or not (creature or has.Item)) then return c end
     if window.fromItem or has.Item then return "box" end
     if has.GameObject then return "chest" end
@@ -430,6 +431,8 @@ local function close()
     announce(w)
     current = nil
     w.closed = GetTime()
+    -- a cast belongs to the one window it opened: a corpse looted right after herbing another isn't herbs (2.21.2)
+    if w.cast and w.cast == cast then cast = nil end
     if w.cleared == 0 and next(w.counts) then
         -- No clears seen (a client without the event, or an addon that raced us): count what went up in your bags.
         C_Timer.After(0.5, function()

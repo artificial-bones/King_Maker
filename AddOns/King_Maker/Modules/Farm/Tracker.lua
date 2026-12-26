@@ -45,6 +45,12 @@ local TAP_KEEP = 600          -- seconds a "tagged by someone else" note is kept
 local PRUNE_EVERY = 60        -- seconds between clean-ups of the notes above (out of combat)
 local prunedAt = 0
 
+-- A value the client may hide from addons (Midnight's "secret" values) is treated as unknown.
+local function plain(v)
+    if issecretvalue and issecretvalue(v) then return nil end
+    return v
+end
+
 -- Corpses already counted: saved, so a /reload doesn't count one twice.
 local function counted() return ns.db.corpses end
 
@@ -187,7 +193,28 @@ function ns.OnLootOpened()
         local link = GetLootSlotLink(slot)
         local item = link and tonumber(link:match("item:(%d+)"))
         local _, _, slotQty = GetLootSlotInfo(slot)
+        slotQty = tonumber(plain(slotQty))
         local coin = (kind == 2 or (not item and not kind))
+        -- How many: the slot's own stack (2.21.2). The sources' numbers can be lower than what you get (they leave
+        -- Forever's loot bonuses out, as the herb bonus showed), so they only share the stack between corpses.
+        local share
+        if item and not coin then
+            local total, known = 0, #src >= 2
+            for j = 2, #src, 2 do
+                local n = tonumber(plain(src[j]))
+                if n and n > 0 then total = total + n else known = false end
+            end
+            if known then
+                local qty, seen, given = math.max(slotQty or 1, total), 0, 0
+                share = {}
+                for j = 2, #src, 2 do
+                    seen = seen + tonumber(plain(src[j]))
+                    local n = math.floor(qty * seen / total + 0.5) - given   -- running total: shares add up to qty
+                    given = given + n
+                    share[j] = n
+                end
+            end
+        end
         for j = 1, #src, 2 do
             local guid, qty = src[j], src[j + 1]
             local id = ns.NpcID(guid)
@@ -200,12 +227,14 @@ function ns.OnLootOpened()
                     m.c = m.c + copper
                     touched = true
                 elseif item then
-                    local q = (qty and qty > 0) and qty or slotQty or 1
+                    local q = share and share[j + 1] or slotQty or 1
                     local e = m.i[item]
                     if not e then e = { 0, 0 }; m.i[item] = e end
                     dropped[guid] = dropped[guid] or {}
-                    if not dropped[guid][item] then e[1] = e[1] + 1; dropped[guid][item] = true end
-                    e[2] = e[2] + q
+                    if q > 0 then
+                        if not dropped[guid][item] then e[1] = e[1] + 1; dropped[guid][item] = true end
+                        e[2] = e[2] + q
+                    end
                     touched = true
                 end
             end
@@ -241,12 +270,6 @@ local function checkEmpty(guid, id)
         if ns.Refresh then ns.Refresh() end
     end
     -- With loot, it counts when you open it.
-end
-
--- A value the client may hide from addons (Midnight's "secret" values) is treated as unknown.
-local function plain(v)
-    if issecretvalue and issecretvalue(v) then return nil end
-    return v
 end
 
 local function onThreatList(unit)
@@ -313,7 +336,7 @@ local f = CreateFrame("Frame")
 -- Never COMBAT_LOG_EVENT_UNFILTERED: on Forever that gets the addon blocked.
 for _, e in ipairs({ "LOOT_READY", "LOOT_OPENED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED",
     "NAME_PLATE_UNIT_REMOVED", "UNIT_THREAT_LIST_UPDATE", "UNIT_HEALTH", "UNIT_FLAGS", "PLAYER_REGEN_ENABLED",
-    "UNIT_SPELLCAST_SUCCEEDED" }) do
+    "UNIT_SPELLCAST_SUCCEEDED", "LOOT_CLOSED" }) do
     if not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid(e) then pcall(f.RegisterEvent, f, e) end
 end
 f:SetScript("OnEvent", function(_, event, arg1, _, arg3)
@@ -322,6 +345,9 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)
         -- LOOT_READY first: fast auto-loot (Leatrix Plus, FasterLoot) empties the window before LOOT_OPENED.
         -- Reading it twice is harmless: a corpse counted on the first read isn't fresh on the second.
         pcall(ns.OnLootOpened)
+    elseif event == "LOOT_CLOSED" then
+        -- the gathering cast's own window has closed: the next corpse you open is a kill's loot again
+        gatherAt = 0
     elseif event == "UNIT_THREAT_LIST_UPDATE" then
         pcall(onThreatList, arg1)
     elseif event == "UNIT_HEALTH" or event == "UNIT_FLAGS" or event == "NAME_PLATE_UNIT_REMOVED" then
